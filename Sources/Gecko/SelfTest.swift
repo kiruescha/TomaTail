@@ -145,28 +145,14 @@ final class SelfTest {
 
     /// Is the overlay where the gecko's layer says, in the real window stack?
     private func checkOrder(testID: UInt32) {
-        let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
-        let overlayIDs = Set(overlay.windowList.filter(\.isVisible).map { $0.windowNumber })
-        guard !overlayIDs.isEmpty else { return }
-        let stack = info.compactMap { d -> (id: Int, layer: Int)? in
-            guard let n = d[kCGWindowNumber as String] as? Int, let l = d[kCGWindowLayer as String] as? Int else { return nil }
-            return (n, l)
-        }
-        guard let ov = stack.firstIndex(where: { overlayIDs.contains($0.id) }) else { return }
+        guard overlay.windowList.contains(where: \.isVisible) else { return }
         let layer = simulation.drawLayer
-        let ok: Bool
-        switch layer {
-        case .top:
-            ok = stack[ov].layer > 0
-        case .above(let id):
-            let target = stack.firstIndex { $0.id == Int(id) }
-            ok = stack[ov].layer == 0 && target.map { $0 > ov && stack[ov + 1..<$0].allSatisfy { overlayIDs.contains($0.id) || $0.layer != 0 } } ?? false
-        case .desktop:
-            let normal = stack.filter { $0.layer == 0 && !overlayIDs.contains($0.id) && $0.id == Int(testID) }
-            ok = stack[ov].layer == 0 && normal.allSatisfy { w in (stack.firstIndex { $0.id == w.id } ?? 0) < ov }
-        }
         orderChecks += 1
-        if ok { orderOK += 1 } else if orderFailures.count < 5 { orderFailures.append("\(layer)") }
+        if let problem = overlay.stackProblem(for: layer, scene: simulation.surfaces.scene) {
+            if orderFailures.count < 5 { orderFailures.append("\(layer): \(problem)") }
+        } else {
+            orderOK += 1
+        }
     }
     private var surfaceFrames: [String: Int] = [:]
     private var hiddenFrames = 0

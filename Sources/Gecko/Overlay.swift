@@ -114,6 +114,11 @@ final class OverlayController {
         case floating
         /// Normal level, directly above this window.
         case above(UInt32)
+        /// Normal level, directly below this window. Used for "above the
+        /// gecko's window" when another window is in front of it: in a
+        /// full-screen app's Space, macOS won't order anything just above the
+        /// full-screen window, but ordering below a window in front works.
+        case below(UInt32)
         /// Normal level, behind every window.
         case back
     }
@@ -126,11 +131,12 @@ final class OverlayController {
 
     /// - Parameters:
     ///   - layer: where the gecko is in the window stack.
-    ///   - walls: windows filling a display (front to back); on the desktop
-    ///     the gecko is drawn just above the frontmost one on its display.
+    ///   - scene: the windows, to find the one in front of the gecko's.
     ///   - generation: changes whenever the window stack changed.
-    func render(_ pose: GeckoPose, screens: [DesktopScreen], layer: DrawLayer = .top,
-                walls: [SceneWindow] = [], generation: Int = 0) {
+    ///   - reassert: re-place the window even if nothing seems to have
+    ///     changed (while a mouse button is held, windows get raised).
+    func render(_ pose: GeckoPose, screens: [DesktopScreen], layer: DrawLayer = .top, scene: DesktopScene = .empty,
+                generation: Int = 0, reassert: Bool = false) {
         guard isVisible else { return }
         let box = pose.bounds
         for screen in screens {
@@ -147,10 +153,11 @@ final class OverlayController {
             window.geckoView.needsDisplay = true
             let placement: Placement = switch layer {
             case .top: .floating
-            case .above(let id): .above(id)
-            case .desktop: walls.first { $0.frame.intersection(screen.frame) != nil }.map { .above($0.id) } ?? .back
+            case .above(let id):
+                if let i = scene.index(of: id), i > 0 { .below(scene.windows[i - 1].id) } else { .above(id) }
+            case .desktop: .back
             }
-            if placement != window.placement || placedGeneration[screen.id] != generation || !window.isVisible {
+            if reassert || placement != window.placement || placedGeneration[screen.id] != generation || !window.isVisible {
                 place(window, placement)
                 placedGeneration[screen.id] = generation
             }
@@ -165,11 +172,42 @@ final class OverlayController {
         case .above(let id):
             w.level = .normal
             w.order(.above, relativeTo: Int(id))
+        case .below(let id):
+            w.level = .normal
+            w.order(.below, relativeTo: Int(id))
         case .back:
             w.level = .normal
             w.order(.below, relativeTo: 0)
         }
         w.placement = p
+    }
+
+    /// Checks the real window stack: is the overlay where `layer` says?
+    /// Only windows in `scene` count (invisible helper windows, like a
+    /// full-screen app's transparent title bar, don't). Nil when it is (or
+    /// nothing is shown), otherwise what's wrong.
+    func stackProblem(for layer: DrawLayer, scene: DesktopScene) -> String? {
+        let relevant = Set(scene.windows.map { Int($0.id) })
+        let ours = Set(windows.values.filter(\.isVisible).map(\.windowNumber))
+        guard !ours.isEmpty else { return nil }
+        let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        let stack = info.compactMap { d -> (id: Int, layer: Int)? in
+            guard let n = d[kCGWindowNumber as String] as? Int, let l = d[kCGWindowLayer as String] as? Int else { return nil }
+            return (n, l)
+        }
+        guard let ov = stack.firstIndex(where: { ours.contains($0.id) }) else { return "overlay not on screen" }
+        let normalAbove = stack[..<ov].filter { relevant.contains($0.id) }.map(\.id)
+        switch layer {
+        case .top:
+            return stack[ov].layer > 0 || normalAbove.isEmpty ? nil : "should be on top, but under \(normalAbove)"
+        case .above(let id):
+            guard let t = stack.firstIndex(where: { $0.id == Int(id) }) else { return "window \(id) not on screen" }
+            if t < ov { return "should be above \(id), but is below it" }
+            let between = stack[(ov + 1)..<t].filter { relevant.contains($0.id) }.map(\.id)
+            return between.isEmpty ? nil : "above \(id), but \(between) in between"
+        case .desktop:
+            return nil
+        }
     }
 
     /// The overlay on `display` is on another Space than the one showing now

@@ -66,8 +66,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         simulation.step(dt: dt, cursor: cursor, scene: scene)
         let pose = simulation.pose()
-        overlay.render(pose, screens: screens, layer: scene == nil ? .top : simulation.drawLayer,
-                       walls: windowTracker.walls, generation: windowTracker.generation)
+        let layer = scene == nil ? DrawLayer.top : simulation.drawLayer
+        overlay.render(pose, screens: screens, layer: layer, scene: simulation.surfaces.scene, generation: windowTracker.generation,
+                       reassert: windowTracker.isHeld)
+        if scene != nil { watchStack(layer: layer, dt: dt) }
         let activity = simulation.activity
         clock.setActivity(activity)
         followGeckoWithClock(pose)
@@ -128,6 +130,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.currentScreenID = nil
                 self.frame(0)
             }
+        }
+    }
+
+    private var heldTime = -1.0
+    private var nextStackCheck = 0.0
+
+    /// Diagnostics: around clicks near the gecko, check the real window stack
+    /// a moment after mouse-down and twice a second while held, and log
+    /// anything out of place to ~/Library/Logs/Gecko.log.
+    private func watchStack(layer: DrawLayer, dt: Double) {
+        guard windowTracker.isHeld else { heldTime = -1; return }
+        if heldTime < 0 {
+            heldTime = 0
+            nextStackCheck = 0.1
+            let cursor = DesktopGeometry.cursorLocation()
+            let near = cursor.distance(to: simulation.locomotion.position) < 4 * simulation.settings.length
+                || simulation.surfaces.scene.frontmost(at: cursor) == simulation.surface
+            guard near else { nextStackCheck = .infinity; return }
+            let s = simulation.surfaces.scene
+            DebugLog.write("Mouse down near the gecko: on \(simulation.surface), layer \(layer), "
+                           + "stack \(s.windows.prefix(4).map { s.walls.contains($0.id) ? "\($0.id)(wall)" : "\($0.id)" })")
+            return
+        }
+        heldTime += dt
+        guard heldTime >= nextStackCheck else { return }
+        nextStackCheck = heldTime + 0.5
+        if let problem = overlay.stackProblem(for: layer, scene: simulation.surfaces.scene) {
+            DebugLog.write(String(format: "Stack problem %.2f s after mouse-down: ", heldTime) + problem)
         }
     }
 

@@ -21,7 +21,7 @@ import GeckoCore
 /// the window stack and the window server does it (see `OverlayController`).
 /// The list is only needed for the gecko's decisions and the stacking order.
 ///
-/// Windows that fill a whole display are "walls" (`DesktopScene.separatingWalls`).
+/// Windows that fill a whole display are "walls" (`DesktopScene.withWalls`).
 ///
 /// Full scans run on a background queue: they usually take under a
 /// millisecond, but the WindowServer sometimes takes 20 ms to answer, which
@@ -29,8 +29,6 @@ import GeckoCore
 @MainActor
 final class WindowTracker {
     private(set) var scene = DesktopScene.empty
-    /// Windows that fill a display, front to back.
-    private(set) var walls: [SceneWindow] = []
     /// Bumped whenever the scene (stacking or frames) changes.
     private(set) var generation = 0
     /// Usable display areas, for telling walls apart.
@@ -39,6 +37,8 @@ final class WindowTracker {
     var includeOwnWindow: UInt32?
     private var raw: [SceneWindow] = []
     private var mouseWasDown = false
+    /// A mouse button is held (windows may be raised or dragged).
+    var isHeld: Bool { mouseWasDown }
     /// A window predicted to be raised by a click, and when.
     private var predicted: (id: UInt32, at: Double)?
     private var sinceScan = 1.0
@@ -123,7 +123,7 @@ final class WindowTracker {
         }
         guard new != raw else {
             // Same list as last time, but a predicted click-raise may have reordered our scene.
-            if scene.windows != layered(raw).scene.windows { apply(raw) }
+            if scene != layered(raw) { apply(raw) }
             return
         }
         apply(new)
@@ -132,25 +132,20 @@ final class WindowTracker {
     private func apply(_ new: [SceneWindow]) {
         raw = new
         let split = layered(new)
-        guard split.scene != scene || split.walls != walls else { return }
+        guard split != scene else { return }
         sinceChange = 0
         generation += 1
-        scene = split.scene
-        walls = split.walls
+        scene = split
     }
 
     /// Splits off the walls, keeping a click-raised window in front for a
     /// moment: a scan can be answered before the window server has raised it.
-    private func layered(_ w: [SceneWindow]) -> (scene: DesktopScene, walls: [SceneWindow]) {
-        var split = Self.split(w, displays)
+    private func layered(_ w: [SceneWindow]) -> DesktopScene {
+        var scene = DesktopScene.withWalls(w, displays: displays)
         if let p = predicted {
-            if CACurrentMediaTime() - p.at < 0.25 { split.scene = split.scene.raising(p.id) } else { predicted = nil }
+            if CACurrentMediaTime() - p.at < 0.25 { scene = scene.raising(p.id) } else { predicted = nil }
         }
-        return split
-    }
-
-    private static func split(_ w: [SceneWindow], _ displays: [Rect]) -> (scene: DesktopScene, walls: [SceneWindow]) {
-        DesktopScene.separatingWalls(w, displays: displays)
+        return scene
     }
 
     /// Re-reads one window (the one the gecko is riding).
@@ -166,7 +161,7 @@ final class WindowTracker {
         if scene.windows[i] != fresh {
             var windows = scene.windows
             windows[i] = fresh
-            scene = DesktopScene(windows: windows)
+            scene = DesktopScene(windows: windows, walls: scene.walls)
             if let j = raw.firstIndex(where: { $0.id == id }) { raw[j] = fresh }
             sinceChange = 0
             generation += 1

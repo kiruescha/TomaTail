@@ -22,7 +22,11 @@ public enum Surface: Hashable, Sendable {
 /// that surface hide it (it can walk "behind" a window and peek out).
 public struct DesktopScene: Sendable, Equatable {
     public var windows: [SceneWindow]
-    public init(windows: [SceneWindow] = []) { self.windows = windows }
+    /// Windows that fill a whole display ("walls", see `withWalls`). They are
+    /// in `windows` like any other, but nothing can be behind them: a pet
+    /// they cover is on them.
+    public var walls: Set<UInt32>
+    public init(windows: [SceneWindow] = [], walls: Set<UInt32> = []) { self.windows = windows; self.walls = walls }
 
     public static let empty = DesktopScene()
 
@@ -143,6 +147,19 @@ public struct SurfaceTracker: Sendable {
 
     /// Feeds a new window list. `dt` is the time since the previous call.
     public mutating func update(scene new: DesktopScene, dt: Double, anchor: Vec2) -> [Event] {
+        var events = updateLayers(scene: new, dt: dt, anchor: anchor)
+        // Nothing is ever behind a wall: one that now lies over the pet (a
+        // window maximised over it, a full-screen app) carries it in front.
+        let front = scene.frontmost(at: anchor)
+        if case .window(let id) = front, scene.walls.contains(id), scene.depth(of: front) < scene.depth(of: surface) {
+            surface = front
+            straddling = nil
+            events.append(.climbed(onto: front))
+        }
+        return events
+    }
+
+    private mutating func updateLayers(scene new: DesktopScene, dt: Double, anchor: Vec2) -> [Event] {
         sinceFrameChange += dt
         let old = scene
         let first = !hasScene
@@ -199,8 +216,9 @@ public struct SurfaceTracker: Sendable {
         // Into a window in front: climb on, unless it was already over us
         // (it moved over the pet) or the pet is sneaking behind it.
         let front = scene.frontmost(at: anchor)
-        if !sneaking, front != surface, scene.depth(of: front) < depth,
-           let f = scene.frame(of: front), !f.contains(previous) {
+        let wall = { if case .window(let id) = front { return scene.walls.contains(id) } else { return false } }()
+        if !sneaking || wall, front != surface, scene.depth(of: front) < depth,
+           let f = scene.frame(of: front), !f.contains(previous) || wall {
             surface = front
             return .climbed(onto: front)
         }
@@ -230,31 +248,30 @@ public struct SurfaceTracker: Sendable {
 // MARK: Walls and drawing layers (Phase 4 polish)
 
 extension DesktopScene {
-    /// Splits raw windows (front to back) into the scene and the "walls".
+    /// The scene for raw windows (front to back), with its "walls" marked.
     ///
     /// A wall is a window that covers a whole display (a full-screen app, or a
-    /// window filling the screen): it is the backdrop there, like the desktop,
-    /// not something to climb onto or hide behind. Windows behind a wall on
-    /// its display can't be seen, so they are left out of the scene too.
+    /// window filling the screen). It is a surface like any window (a pet on
+    /// it rides it when it is dragged), but nothing can be behind it: a pet it
+    /// covers is put on it (`SurfaceTracker.update`), and windows behind it on
+    /// its display can't be seen, so they are left out.
     /// - Parameters:
     ///   - displays: the usable area of each display (below the menu bar).
     ///   - tolerance: how much of a display a wall may leave uncovered (points).
-    public static func separatingWalls(_ windows: [SceneWindow], displays: [Rect],
-                                       tolerance: Double = 2) -> (scene: DesktopScene, walls: [SceneWindow]) {
-        var scene: [SceneWindow] = [], walls: [SceneWindow] = []
+    public static func withWalls(_ windows: [SceneWindow], displays: [Rect], tolerance: Double = 2) -> DesktopScene {
+        var kept: [SceneWindow] = [], walls: Set<UInt32> = []
         var walled: [Rect] = []  // displays already behind a wall
         for w in windows {
             if walled.contains(where: { w.frame.insetBy(-tolerance).containsRect($0) || $0.insetBy(-tolerance).containsRect(w.frame) }) {
                 continue  // behind a wall on its display: invisible
             }
             if let d = displays.first(where: { w.frame.insetBy(-tolerance).containsRect($0.insetBy(tolerance)) }) {
-                walls.append(w)
+                walls.insert(w.id)
                 walled.append(d)
-            } else {
-                scene.append(w)
             }
+            kept.append(w)
         }
-        return (DesktopScene(windows: scene), walls)
+        return DesktopScene(windows: kept, walls: walls)
     }
 
     /// The same scene with window `id` brought to the front (a click on it
@@ -263,7 +280,7 @@ extension DesktopScene {
         guard let i = index(of: id), i > 0 else { return self }
         var w = windows
         w.insert(w.remove(at: i), at: 0)
-        return DesktopScene(windows: w)
+        return DesktopScene(windows: w, walls: walls)
     }
 }
 
@@ -274,7 +291,7 @@ public enum DrawLayer: Hashable, Sendable {
     case top
     /// Directly above this window: windows in front of it cover the pet.
     case above(UInt32)
-    /// On the desktop: behind every window (above a wall, if there is one).
+    /// On the desktop: behind every window.
     case desktop
 }
 
