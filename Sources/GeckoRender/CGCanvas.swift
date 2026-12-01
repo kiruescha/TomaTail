@@ -1,0 +1,69 @@
+import CoreGraphics
+import GeckoCore
+
+/// Core Graphics implementation of `GeckoCanvas`.
+///
+/// The caller sets up the context's transform so that world coordinates map
+/// to the target (for an overlay window: translate by minus the window origin).
+public struct CGCanvas: GeckoCanvas {
+    public let context: CGContext
+
+    public init(context: CGContext) { self.context = context }
+
+    public func fill(_ path: GPath, color: RGBA) {
+        context.addPath(path.cgPath)
+        context.setFillColor(color.cgColor)
+        context.fillPath()
+    }
+
+    public func stroke(_ path: GPath, color: RGBA, width: Double) {
+        context.addPath(path.cgPath)
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(width)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.strokePath()
+    }
+
+    public func group(opacity: Double, _ content: () -> Void) {
+        context.saveGState()
+        context.setAlpha(opacity)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        content()
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+}
+
+public extension GPath {
+    var cgPath: CGPath {
+        let p = CGMutablePath()
+        for e in elements {
+            switch e {
+            case let .move(a): p.move(to: a.cg)
+            case let .line(a): p.addLine(to: a.cg)
+            case let .cubic(c1, c2, a): p.addCurve(to: a.cg, control1: c1.cg, control2: c2.cg)
+            case .close: p.closeSubpath()
+            }
+        }
+        return p
+    }
+}
+
+public extension Vec2 {
+    var cg: CGPoint { CGPoint(x: x, y: y) }
+    init(_ p: CGPoint) { self.init(Double(p.x), Double(p.y)) }
+}
+
+public extension RGBA {
+    var cgColor: CGColor {
+        CGColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(a))
+    }
+}
+
+public extension Rect {
+    var cg: CGRect { CGRect(x: minX, y: minY, width: width, height: height) }
+    init(_ r: CGRect) {
+        self.init(x: Double(r.minX), y: Double(r.minY), width: Double(r.width), height: Double(r.height))
+    }
+}

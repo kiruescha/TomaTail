@@ -1,0 +1,530 @@
+import Foundation
+
+/// Everything the painter needs to draw one frame. Pure value type.
+public struct GeckoPose: Sendable {
+    public struct LegPose: Sendable {
+        public var id: LegID
+        public var attach: Vec2
+        public var knee: Vec2
+        public var foot: Vec2
+        /// Direction the toes fan out toward.
+        public var toeDirection: Vec2
+        public var lift: Double
+    }
+
+    public struct EyePose: Sendable {
+        public var center: Vec2
+        public var radius: Double
+        /// Pupil offset from the eye centre (world units).
+        public var pupilOffset: Vec2
+        /// 1 = fully open, 0 = closed.
+        public var openness: Double
+        /// Pupil size multiplier (dilated > 1).
+        public var pupilScale: Double
+    }
+
+    /// A cross-section of the body at fraction t along the spine.
+    public struct BodySample: Sendable {
+        public var t: Double
+        public var point: Vec2
+        /// Unit vector pointing to the gecko's left.
+        public var normal: Vec2
+        public var halfWidth: Double
+    }
+
+    public var length: Double
+    /// Dense samples from snout (t = 0) to tail tip (t = 1).
+    public var body: [BodySample]
+    public var legs: [LegPose]
+    public var eyes: [EyePose]
+    /// Direction the head points (includes the head turn).
+    public var heading: Vec2
+    /// 0 toes together … 1 fully splayed.
+    public var toeSpread: Double = 0.6
+    /// Toe pad size multiplier.
+    public var padScale: Double = 1
+
+    /// Bounding box of everything that gets drawn.
+    public var bounds: Rect {
+        var pts: [Vec2] = []
+        for b in body {
+            let w = b.halfWidth
+            pts.append(b.point + Vec2(w, w)); pts.append(b.point - Vec2(w, w))
+        }
+        let toe = BodyPlan.toeLength * length * 1.6
+        for l in legs {
+            pts.append(l.knee); pts.append(l.foot + Vec2(toe, toe)); pts.append(l.foot - Vec2(toe, toe))
+        }
+        for e in eyes {
+            let r = e.radius * 1.15
+            pts.append(e.center + Vec2(r, r)); pts.append(e.center - Vec2(r, r))
+        }
+        let b = Rect.bounding(pts) ?? Rect(x: 0, y: 0, width: 1, height: 1)
+        let pad = 0.03 * length + 3  // room for the flat shadow and antialiasing
+        return Rect(x: b.minX - pad, y: b.minY - pad, width: b.width + 2 * pad, height: b.height + 2 * pad)
+    }
+}
+
+/// The whole creature: behaviour → locomotion → spine → gait → pose.
+public final class GeckoSimulation {
+    public struct Settings: Sendable {
+        /// Snout-to-tail length in points.
+        public var length: Double = 110
+        /// Multiplies all movement speeds and shortens rests.
+        public var speedMultiplier: Double = 1
+        public init(length: Double = 110, speedMultiplier: Double = 1) {
+            self.length = length; self.speedMultiplier = speedMultiplier
+        }
+    }
+
+    public private(set) var settings: Settings
+    public private(set) var world: World
+    public private(set) var locomotion: Locomotion
+    public private(set) var spine: Spine
+    public private(set) var gait: Gait
+    public private(set) var behaviour = BehaviourMachine()
+    public private(set) var time = 0.0
+    public var isPaused = false
+    /// Forces a gait regardless of behaviour (later phases: climbing window edges).
+    public var gaitOverride: GaitMode?
+    /// Cursor interaction on/off (the "Follow Cursor" menu item).
+    public var followsCursor = true
+    /// Latest pointer reading, passed in with `step`.
+    public private(set) var cursor: CursorInput?
+
+    private var plan: BodyPlan
+    private var rng: SeededRandom
+    private var tailCurl: [Double]
+    private var idleCurl = 0.0
+    private var blinkTimer = 2.0
+    private var blinkProgress: Double?
+    private var gaze: [Vec2] = [.zero, .zero]
+    private var saccade: [Vec2] = [.zero, .zero]
+    private var saccadeTimer = 0.0
+    private var arrived = false
+
+    // Animation state, damped toward the behaviour's targets every step.
+    private var anim = Expression()
+    private var headYaw = Spring()
+    private var wiggle = 0.0
+    /// Amplitude of the lateral body wave drawn while moving (fraction of length).
+    private var wave = 0.0
+    /// Extra drawn wave beyond the steering gain (dashes), weighted toward the tail.
+    private var waveBoost = 0.0
+    private var squash = 0.0
+    private var breathPhase = 0.0
+    private var lastState = BehaviourState.idle
+    private var lastSquashPulses = 0
+    private var pounceWiggle = 0.0
+
+    // Falling.
+    private var fallVelocity = 0.0
+    private var fallTravelled = 0.0
+    private var fallSpin = 0.0
+    private var fallLanded = false
+
+    public init(settings: Settings = Settings(), world: World, start: Vec2? = nil, heading: Double = .pi / 2, seed: UInt64 = 0xC0FFEE) {
+        self.settings = settings
+        self.world = world.areas.isEmpty ? World(areas: [Rect(x: 0, y: 0, width: 800, height: 600)]) : world
+        plan = BodyPlan(length: settings.length)
+        rng = SeededRandom(seed: seed)
+        let p = start ?? self.world.areas[0].center
+        locomotion = Locomotion(position: p, heading: heading)
+        spine = Spine(head: p, heading: heading, plan: plan)
+        tailCurl = Array(repeating: 0, count: spine.count)
+        gait = Gait(feet: Dictionary(uniqueKeysWithValues: LegID.allCases.map { ($0, p) }))
+        gait.reset(feet: idealFeet())
+    }
+
+    public var state: BehaviourState { behaviour.state }
+
+    // MARK: Configuration
+
+    public func setWorld(_ newWorld: World) {
+        guard !newWorld.areas.isEmpty else { return }
+        world = newWorld
+        let margin = 0.5 * settings.length
+        if !world.contains(locomotion.position, margin: 0) {
+            // The display the gecko was on disappeared: move it to the nearest
+            // remaining display. This is the only place it ever jumps.
+            place(at: world.nearestValidPoint(to: locomotion.position, margin: margin))
+        }
+    }
+
+    public func setSettings(_ s: Settings) {
+        let sizeChanged = s.length != settings.length
+        settings = s
+        if sizeChanged {
+            plan = BodyPlan(length: s.length)
+            place(at: locomotion.position)
+        }
+    }
+
+    public func place(at p: Vec2) {
+        locomotion.position = p
+        locomotion.halt()
+        spine = Spine(head: p, heading: locomotion.heading, plan: plan)
+        gait.reset(feet: idealFeet())
+        behaviour.forceRest(0.8, context: context(), rng: &rng)
+        lastState = behaviour.state
+    }
+
+    /// Switches behaviour right away (preview tool, tests).
+    public func force(_ s: BehaviourState) {
+        behaviour.force(s, context: context(), rng: &rng)
+        stateChanged()
+    }
+
+    private func context() -> BehaviourMachine.Context {
+        .init(position: locomotion.position, heading: locomotion.heading, speed: locomotion.speed, arrived: arrived,
+              fallLanded: fallLanded, world: world, length: settings.length, speedMultiplier: settings.speedMultiplier,
+              cursor: followsCursor ? cursor : nil)
+    }
+
+    // MARK: Simulation
+
+    /// True when nothing is moving except breathing, blinking, the eyes and a
+    /// slowly settling tail. The app lowers the frame rate in this state.
+    public var isCalm: Bool {
+        behaviour.isRestful && locomotion.speed < 0.5 && gait.legs.allSatisfy(\.isPlanted)
+            && abs(locomotion.angularVelocity) < 0.05 && abs(headYaw.velocity) < 0.03
+            && abs(anim.legExtend - 1) < 0.01 && wiggle < 0.01
+    }
+
+    /// How much is moving, so the app can pick a frame rate.
+    public enum Activity: Sendable { case calm, gentle, active }
+
+    /// calm: breathing and blinking only. gentle: standing still but turning
+    /// the head or looking around. active: anything with moving feet or body.
+    public var activity: Activity {
+        if isCalm { return .calm }
+        let still = locomotion.speed < 0.5 && gait.legs.allSatisfy(\.isPlanted)
+            && abs(locomotion.angularVelocity) < 0.05 && wiggle < 0.01 && behaviour.state != .fall
+        // Tracking a moving pointer with the head looks choppy at 30 fps.
+        if still, behaviour.attention.isEngaged, let c = cursor, c.stillTime < 0.4 { return .active }
+        return still ? .gentle : .active
+    }
+
+    /// Advances the simulation. `cursor` is the pointer this frame (nil: unknown / not sensed).
+    public func step(dt rawDt: Double, cursor: CursorInput? = nil) {
+        self.cursor = cursor
+        guard !isPaused else { return }
+        var remaining = min(rawDt, 0.1)
+        // Fixed-size sub-steps keep the springs stable at low frame rates.
+        while remaining > 1e-6 {
+            let dt = min(remaining, 1.0 / 90.0)
+            substep(dt)
+            remaining -= dt
+        }
+    }
+
+    private func substep(_ dt: Double) {
+        time += dt
+        let L = settings.length
+
+        if behaviour.state == .fall {
+            updateFall(dt)
+        } else {
+            arrived = locomotion.update(dt: dt, target: behaviour.target, cruiseSpeed: behaviour.cruiseSpeed, length: L,
+                                        face: behaviour.face, waveGain: behaviour.waveGain,
+                                        maxTurnRate: behaviour.maxTurnRate, accelScale: behaviour.accelScale)
+        }
+        behaviour.update(dt: dt, context: context(), rng: &rng)
+        if behaviour.state != lastState { stateChanged() }
+        if behaviour.squashPulses != lastSquashPulses {
+            lastSquashPulses = behaviour.squashPulses
+            squash = 1
+        }
+
+        updateAnimation(dt)
+        updateTail(dt)
+        // A resting gecko holds its shape (unless it turns on the spot, when
+        // the body has to trail behind the head).
+        let still = 1 - GMath.smoothstep(0, 0.1 * settings.length, locomotion.speed)
+        let hold = still * (1 - GMath.smoothstep(0.05, 0.6, abs(locomotion.angularVelocity)))
+        spine.follow(head: locomotion.position, heading: locomotion.heading,
+                     curl: tailCurl, curlWeight: tailCurlWeight * (1 - exp(-2.5 * dt)), hold: hold)
+
+        if behaviour.state == .fall {
+            flailLegs(dt)
+        } else {
+            gait.mode = gaitOverride ?? behaviour.gaitMode
+            gait.update(dt: dt, ideal: idealFeet(), velocity: locomotion.velocity, length: L,
+                        attach: attachPoints(), reach: (BodyPlan.upperLimb + BodyPlan.lowerLimb) * L)
+        }
+        updateEyes(dt)
+    }
+
+    private func stateChanged() {
+        let previous = lastState
+        lastState = behaviour.state
+        if previous == .fall { gait.plantAll() }
+        switch behaviour.state {
+        case .fall:
+            locomotion.halt()
+            fallVelocity = 0.3 * settings.length
+            fallTravelled = 0
+            fallSpin = rng.sign() * rng.range(0.7, 1.4)
+            fallLanded = false
+        case .grip:
+            squash = 1
+        case .waking:
+            blinkProgress = nil
+        default:
+            break
+        }
+    }
+
+    /// Slides straight down the screen, spinning a little, then re-grips.
+    private func updateFall(_ dt: Double) {
+        let L = settings.length
+        if fallTravelled < behaviour.fallDistance {
+            fallVelocity = min(fallVelocity + 6 * L * dt, 4.2 * L)
+        } else {
+            fallVelocity = max(0, fallVelocity - 30 * L * dt)  // toes catch
+        }
+        var dy = fallVelocity * dt
+        // Never leave the desktop, whatever the numbers say.
+        if !world.contains(locomotion.position - Vec2(0, dy), margin: 0.3 * L) {
+            dy = 0
+            fallVelocity = 0
+        }
+        fallTravelled += dy
+        let delta = Vec2(0, -dy)
+        locomotion.position += delta
+        spine.translate(by: delta)
+        // A small spin about the middle of the body (not about the head).
+        fallSpin *= exp(-2.0 * dt)
+        let spin = fallSpin * dt
+        let pivot = spine.sample(at: 0.3).point
+        spine.rotate(by: spin, around: pivot)
+        locomotion.position = pivot + (locomotion.position - pivot).rotated(by: spin)
+        locomotion.heading = GMath.wrapAngle(locomotion.heading + spin)
+        if fallVelocity == 0 && fallTravelled > 0 { fallLanded = true }
+    }
+
+    /// Legs paddle in the air while falling.
+    private func flailLegs(_ dt: Double) {
+        let reach = (BodyPlan.upperLimb + BodyPlan.lowerLimb) * settings.length
+        var feet: [LegID: Vec2] = [:]
+        for leg in gait.legs {
+            let (a, fwd) = attachPoint(leg.id)
+            let base = (leg.id.isFront ? 0.95 : 2.25) * leg.id.side
+            let swing = sin(time * 17 + Double(leg.id.rawValue) * 1.7) * 0.6
+            let want = a + fwd.rotated(by: base + swing) * (reach * 0.82)
+            var foot = GMath.damp(leg.foot, want, rate: 22, dt: dt)
+            // Lifted feet are carried by the legs: never left behind.
+            if foot.distance(to: a) > reach { foot = a + (foot - a).normalized() * reach }
+            feet[leg.id] = foot
+        }
+        gait.setAirborne(feet: feet)
+    }
+
+    private func updateAnimation(_ dt: Double) {
+        let e = behaviour.expression
+        func d(_ v: inout Double, _ t: Double, _ rate: Double) { v = GMath.damp(v, t, rate: rate, dt: dt) }
+        d(&anim.eyeOpen, e.eyeOpen, 14)
+        d(&anim.eyeWide, e.eyeWide, 7)
+        d(&anim.pupil, e.pupil, 5)
+        d(&anim.headScale, e.headScale, 8)
+        d(&anim.toeSpread, e.toeSpread, 7)
+        d(&anim.padScale, e.padScale, 8)
+        d(&anim.breathPeriod, e.breathPeriod, 1.2)
+        d(&anim.breathDepth, e.breathDepth, 1.2)
+        d(&anim.tailSwing, e.tailSwing, 2)
+        d(&anim.legExtend, e.legExtend, 4)
+        anim.maxHeadYaw = e.maxHeadYaw
+        if behaviour.isRestful, e.tailCurl == 0, rng.chance(dt * 0.15) { idleCurl = rng.range(-0.11, 0.11) }
+        let curlTarget = e.tailCurl != 0 ? e.tailCurl : (behaviour.isRestful || behaviour.state == .look ? idleCurl : 0)
+        d(&anim.tailCurl, curlTarget, behaviour.state == .sleep ? 0.6 : 1.5)
+        d(&wiggle, behaviour.curiousWiggle, 6)
+        d(&pounceWiggle, behaviour.pounceWiggle, 5)
+        // The body S-wave grows with speed and with the state's wave gain.
+        let speedFactor = GMath.clamp(locomotion.speed / (1.5 * settings.length), 0, 1)
+        let falling = behaviour.state == .fall
+        d(&wave, (falling ? 0 : 0.022 * behaviour.waveGain) * speedFactor, 4)
+        d(&waveBoost, (falling ? 0 : 0.022 * (behaviour.drawnWave - behaviour.waveGain)) * speedFactor, 4)
+        squash *= exp(-7 * dt)
+        breathPhase += dt * 2 * .pi / anim.breathPeriod
+
+        // Head turn toward the point of interest, limited by the neck.
+        var desired = 0.0
+        if let look = behaviour.lookTarget {
+            let (n, fwd) = spine.sample(at: BodyPlan.neckT)
+            desired = GMath.clamp(fwd.signedAngle(to: look - n), -anim.maxHeadYaw, anim.maxHeadYaw)
+        }
+        desired += wiggle * 0.55 * sin(time * 2 * .pi * 1.7)  // curious: quick turns back and forth
+        desired += behaviour.headTilt  // watching: a held head tilt
+        headYaw.update(target: desired, omega: 11, dt: dt)
+    }
+
+    /// How strongly the tail is pulled toward `tailCurl` (0 = pure trailing).
+    private var tailCurlWeight: Double {
+        let idleness = 1 - GMath.smoothstep(0, 0.5 * settings.length, locomotion.speed)
+        let swing = GMath.clamp(anim.tailSwing * 3, 0, 0.6)
+        return idleness + (1 - idleness) * swing
+    }
+
+    private func updateTail(_ dt: Double) {
+        let idleness = 1 - GMath.smoothstep(0, 0.5 * settings.length, locomotion.speed)
+        let n = tailCurl.count - BodyPlan.tailStartIndex
+        // The trunk follows a strong curl a little (a sleeping gecko lies in a C).
+        let trunkCurl = anim.tailCurl * 0.22 * GMath.smoothstep(0.1, 0.25, abs(anim.tailCurl))
+        for i in 3..<BodyPlan.tailStartIndex { tailCurl[i] = trunkCurl }
+        for i in BodyPlan.tailStartIndex..<tailCurl.count {
+            let k = Double(i - BodyPlan.tailStartIndex) / Double(n)
+            // Resting: a slow sway. Moving: a wave travelling down the tail in step with the gait.
+            let rest = sin(time * 1.3 - Double(i) * 0.55)
+            let move = sin(locomotion.gaitPhase * 0.5 - Double(i) * 0.45)
+            let sway = (idleness * rest + (1 - idleness) * move) * anim.tailSwing * (0.3 + k)
+            // Strongest near the hips, so a curled tail wraps along the body.
+            // Before a pounce the tail tip twitches.
+            let twitch = pounceWiggle * 0.2 * k * k * sin(time * 2 * .pi * 3.3 - Double(i) * 0.7)
+            tailCurl[i] = anim.tailCurl * (1.05 - 0.45 * k) + sway + twitch
+        }
+    }
+
+    private func updateEyes(_ dt: Double) {
+        // Blinking at irregular intervals (not while asleep).
+        if let p = blinkProgress {
+            let np = p + dt / 0.17
+            blinkProgress = np >= 1 ? nil : np
+        } else if behaviour.state != .sleep {
+            blinkTimer -= dt
+            if blinkTimer <= 0 {
+                blinkProgress = 0
+                blinkTimer = rng.chance(0.2) ? 0.35 : rng.range(2.5, 7.0)  // sometimes a double blink
+            }
+        }
+        // Small independent saccades make the two eyes feel alive; quicker when alert.
+        saccadeTimer -= dt
+        if saccadeTimer <= 0 {
+            let alert = behaviour.state == .look || behaviour.state == .curious
+            saccadeTimer = alert ? rng.range(0.2, 0.7) : rng.range(0.4, 1.8)
+            // Locked on the pointer: the eyes barely wander.
+            let a = behaviour.attention.isEngaged ? 0.1 : 0.3
+            saccade = [Vec2(rng.range(-a, a), rng.range(-a, a)),
+                       Vec2(rng.range(-a, a), rng.range(-a, a))]
+        }
+        let head = headFrame()
+        let eyeCenters = eyeCentersNow(head)
+        let fwd = Vec2.fromAngle(locomotion.heading + headYaw.value)
+        let look = behaviour.lookTarget ?? (locomotion.position + fwd * settings.length)
+        for i in 0..<2 {
+            let dir = (look - eyeCenters[i]).normalized(or: fwd) + saccade[i]
+            gaze[i] = GMath.damp(gaze[i], dir.normalized(), rate: 14, dt: dt)
+        }
+    }
+
+    // MARK: Geometry
+
+    /// The head turns and scales about the neck. Weight 1 on the head, 0 on the trunk.
+    private struct HeadFrame {
+        var neck: Vec2
+        var yaw: Double
+        var scale: Double
+        func weight(_ t: Double) -> Double { 1 - GMath.smoothstep(0.075, 0.14, t) }
+        func apply(_ p: Vec2, t: Double) -> Vec2 {
+            let w = weight(t)
+            return neck + (p - neck).rotated(by: yaw * w) * (1 + (scale - 1) * w)
+        }
+    }
+
+    private func headFrame() -> HeadFrame {
+        // Curious: the head bobs slightly bigger, as if leaning in.
+        let bob = wiggle * 0.1 * max(0, sin(time * 2 * .pi * 3.4))
+        return HeadFrame(neck: spine.sample(at: BodyPlan.neckT).point, yaw: headYaw.value, scale: anim.headScale + bob)
+    }
+
+    private func eyeCentersNow(_ head: HeadFrame) -> [Vec2] {
+        let (p, fwd) = spine.sample(at: BodyPlan.eyeT)
+        let off = plan.halfWidth(at: BodyPlan.eyeT) * 0.86
+        return [head.apply(p + fwd.perpendicular * off, t: BodyPlan.eyeT),
+                head.apply(p - fwd.perpendicular * off, t: BodyPlan.eyeT)]
+    }
+
+    private func attachPoint(_ id: LegID) -> (point: Vec2, forward: Vec2) {
+        let t = id.isFront ? BodyPlan.shoulderT : BodyPlan.hipT
+        let (p, fwd) = spine.sample(at: t)
+        // Shoulders and hips ride the drawn body wave, so the gait sees it too.
+        return (p + fwd.perpendicular * (plan.halfWidth(at: t) * 0.7 * id.side + waveOffset(t)), fwd)
+    }
+
+    private func attachPoints() -> [LegID: Vec2] {
+        Dictionary(uniqueKeysWithValues: LegID.allCases.map { ($0, attachPoint($0).point) })
+    }
+
+    /// Resting foot positions for the current body pose: front feet reach
+    /// forward-outward, back feet backward-outward (sprawling lizard posture).
+    private func idealFeet() -> [LegID: Vec2] {
+        var r: [LegID: Vec2] = [:]
+        for id in LegID.allCases {
+            let (a, fwd) = attachPoint(id)
+            let angle = (id.isFront ? 0.95 : 2.25) * id.side
+            r[id] = a + fwd.rotated(by: angle) * (BodyPlan.limbReach * settings.length * anim.legExtend)
+        }
+        return r
+    }
+
+    /// Sideways displacement of the body at fraction t: a wave travelling from
+    /// the shoulders to the tail tip in step with the legs. Drawn only (the
+    /// heading spring can't follow it at running pace).
+    private func waveOffset(_ t: Double) -> Double {
+        var offset = 0.0
+        if abs(wave) + abs(waveBoost) > 1e-4 {
+            let envelope = GMath.smoothstep(0.1, 0.3, t) * (0.5 + 0.9 * t)
+            // The boost starts at the hips and grows down the tail, so the leg
+            // roots (and the planted feet) swing exactly as far as before.
+            let amplitude = wave + waveBoost * GMath.smoothstep(BodyPlan.hipT, 0.68, t)
+            offset = amplitude * settings.length * envelope * sin(locomotion.gaitPhase * 0.5 - 2 * .pi * 1.1 * t)
+        }
+        if pounceWiggle > 1e-3 {
+            // Hips shimmy side to side before a pounce (the head stays on target).
+            let hips = GMath.smoothstep(0.2, 0.4, t) * (1 - 0.5 * GMath.smoothstep(0.5, 1, t))
+            offset += pounceWiggle * 0.03 * settings.length * hips * sin(time * 2 * .pi * 4.2)
+        }
+        return offset
+    }
+
+    /// Where the outline is sampled: dense around the head, coarser on the tail.
+    private static let sampleTs: [Double] =
+        stride(from: 0.0, to: 0.16, by: 0.012).map { $0 } + stride(from: 0.16, through: 1.0, by: 0.03).map { $0 }
+
+    public func pose() -> GeckoPose {
+        let L = settings.length
+        let head = headFrame()
+        // Breathing: the trunk swells slightly. A grip adds a brief squash.
+        let breathe = anim.breathDepth * sin(breathPhase) + 0.07 * squash
+        let body = Self.sampleTs.map { t -> GeckoPose.BodySample in
+            let a = spine.sample(at: max(0, t - 0.015)).point
+            let b = spine.sample(at: min(1, t + 0.015)).point
+            let normal = (a - b).normalized(or: locomotion.forward).perpendicular.rotated(by: head.yaw * head.weight(t))
+            let trunk = GMath.smoothstep(0.14, 0.22, t) * (1 - GMath.smoothstep(0.38, 0.46, t))
+            let w = plan.halfWidth(at: t) * (1 + breathe * trunk) * (1 + (head.scale - 1) * head.weight(t))
+            let p = head.apply(spine.sample(at: t).point, t: t) + normal * waveOffset(t)
+            return .init(t: t, point: p, normal: normal, halfWidth: max(w, 0.4))
+        }
+
+        let legs = gait.legs.map { leg -> GeckoPose.LegPose in
+            let (a, fwd) = attachPoint(leg.id)
+            // Elbows point backward, knees forward, both outward.
+            let hint = fwd * (leg.id.isFront ? -1 : 1) + fwd.perpendicular * (leg.id.side * 0.8)
+            let knee = LimbIK.joint(root: a, end: leg.foot, upper: BodyPlan.upperLimb * L,
+                                    lower: BodyPlan.lowerLimb * L, bendHint: hint)
+            let toeDir = (leg.foot - knee).normalized(or: hint.normalized())
+            return .init(id: leg.id, attach: a, knee: knee, foot: leg.foot, toeDirection: toeDir, lift: leg.lift)
+        }
+
+        let centers = eyeCentersNow(head)
+        let r = BodyPlan.eyeRadius * L * head.scale * anim.eyeWide
+        let blink = blinkProgress.map { 1 - sin(.pi * $0) } ?? 1
+        let openness = GMath.clamp(anim.eyeOpen, 0, 1) * blink
+        let eyes = (0..<2).map { i in
+            GeckoPose.EyePose(center: centers[i], radius: r, pupilOffset: gaze[i] * (r * 0.38),
+                              openness: openness, pupilScale: anim.pupil)
+        }
+        return GeckoPose(length: L, body: body, legs: legs, eyes: eyes,
+                         heading: Vec2.fromAngle(locomotion.heading + headYaw.value),
+                         toeSpread: anim.toeSpread, padScale: anim.padScale)
+    }
+}

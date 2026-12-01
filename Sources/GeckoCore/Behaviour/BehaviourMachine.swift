@@ -1,0 +1,762 @@
+import Foundation
+
+/// What the gecko is doing. Each state sets movement goals and an
+/// `Expression` (pose targets); the simulation damps the pose toward those
+/// targets, so switching states never snaps.
+public enum BehaviourState: String, CaseIterable, Sendable {
+    /// Resting: breathing, blinking, glancing around, tail swaying.
+    case idle
+    /// Wandering to a spot with a trot gait.
+    case walk
+    /// A dash: faster gait, bigger body wave, tail swinging.
+    case run
+    /// Standing still, turning the head (and the body if needed) to look at things.
+    case look
+    /// Slow crawl gait, one foot at a time.
+    case climb
+    /// Just stopped: toes splay, pads press, a brief squash.
+    case grip
+    /// Lost grip: slides down the screen with flailing legs.
+    case fall
+    /// Napping: eyes closed, tail curled, slow deep breaths.
+    case sleep
+    /// Waking up from a nap: blinks and stretches.
+    case waking
+    /// Something caught its eye: quick head turns, wide eyes, big pupils.
+    case curious
+
+    // Cursor-driven states (Phase 3). Entered only through `CursorAttention`.
+
+    /// Just spotted the pointer: freezes, eyes wide, then turns to look.
+    case notice
+    /// Creeps low and slow toward a comfortable watching distance.
+    case approach
+    /// Stands and watches the pointer, head tracking it, the odd head tilt.
+    case watch
+    /// Goes after a moving pointer, walking or running depending on distance.
+    case follow
+    /// A fast flick nearby: darts away, then cautiously looks back.
+    case startle
+    /// The pointer sat still close by: crouch, wiggle, lunge, stop just short.
+    case pounce
+
+    /// States that only make sense while paying attention to the pointer.
+    public static let cursorDriven: Set<BehaviourState> = [.notice, .approach, .watch, .follow, .startle, .pounce]
+    public var isCursorDriven: Bool { Self.cursorDriven.contains(self) }
+}
+
+/// Pose targets for one state. All values are damped by the simulation.
+public struct Expression: Sendable, Equatable {
+    /// Lid opening: 0 closed, 1 open.
+    public var eyeOpen = 1.0
+    /// Eye size multiplier (wide eyes > 1).
+    public var eyeWide = 1.0
+    /// Pupil size multiplier (dilated > 1).
+    public var pupil = 1.0
+    public var headScale = 1.0
+    /// 0 toes together … 1 fully splayed.
+    public var toeSpread = 0.6
+    /// Toe pad size multiplier (pressing > 1).
+    public var padScale = 1.08
+    public var breathPeriod = 3.4
+    public var breathDepth = 0.035
+    /// Preferred bend per tail joint (radians, signed). 0 lets the idle sway decide.
+    public var tailCurl = 0.0
+    /// Amplitude of the tail swing.
+    public var tailSwing = 0.05
+    /// Multiplies how far the feet rest from the body (stretching > 1).
+    public var legExtend = 1.0
+    /// How far the head may turn relative to the body (radians).
+    public var maxHeadYaw = 0.45
+
+    public init() {}
+}
+
+/// Autonomous behaviour: a small state machine with weighted, randomized
+/// choices and cooldowns. It only decides; `GeckoSimulation` moves the body.
+public struct BehaviourMachine: Sendable {
+    /// What the machine needs to know about the body each step.
+    public struct Context: Sendable {
+        public var position: Vec2
+        public var heading: Double
+        public var speed: Double
+        /// Locomotion reached the current target.
+        public var arrived: Bool
+        /// A fall has come to rest.
+        public var fallLanded: Bool
+        public var world: World
+        public var length: Double
+        public var speedMultiplier: Double
+        /// The mouse pointer, or nil when cursor interaction is off.
+        public var cursor: CursorInput?
+
+        public init(position: Vec2, heading: Double, speed: Double, arrived: Bool, fallLanded: Bool,
+                    world: World, length: Double, speedMultiplier: Double, cursor: CursorInput? = nil) {
+            self.position = position; self.heading = heading; self.speed = speed; self.arrived = arrived
+            self.fallLanded = fallLanded; self.world = world; self.length = length; self.speedMultiplier = speedMultiplier
+            self.cursor = cursor
+        }
+    }
+
+    public private(set) var state: BehaviourState = .idle
+    /// Seconds since the current state was entered.
+    public private(set) var stateTime = 0.0
+
+    // Movement goals.
+    public private(set) var target: Vec2?
+    public private(set) var cruiseSpeed = 0.0
+    public private(set) var gaitMode: GaitMode = .trot
+    public private(set) var waveGain = 1.0
+    /// Multiplies the drawn body wave (defaults to `waveGain`; a dash draws more than it steers).
+    public var drawnWave: Double { drawnWaveOverride ?? waveGain }
+    /// Multiplies locomotion acceleration and braking (darts and lunges).
+    public private(set) var accelScale = 1.0
+    /// Turning speed limit (rad/s).
+    public private(set) var maxTurnRate = 7.0
+    /// Heading to turn toward on the spot (when there is no target).
+    public private(set) var face: Double?
+
+    // Animation goals.
+    /// Point of interest for the head and eyes.
+    public private(set) var lookTarget: Vec2?
+    public private(set) var expression = Expression()
+    /// 0…1: strength of the curious head wiggle and bob.
+    public private(set) var curiousWiggle = 0.0
+    /// How far to slide down in the current fall (points).
+    public private(set) var fallDistance = 0.0
+    /// Extra head turn (radians, signed) for a held head tilt while watching.
+    public private(set) var headTilt = 0.0
+    /// 0…1: hip shimmy and tail-tip twitch before a pounce.
+    public private(set) var pounceWiggle = 0.0
+    /// Incremented for a brief body squash (flinch, landing a lunge).
+    public private(set) var squashPulses = 0
+    /// Interest in the mouse pointer (species-agnostic perception and motivation).
+    public private(set) var attention = CursorAttention()
+    /// True while the curious gecko is approaching its spot (it moves then).
+    public var isMoving: Bool { target != nil }
+
+    /// How many times each state was entered (diagnostics and tests).
+    public private(set) var entries: [BehaviourState: Int] = [:]
+
+    private var duration = 1.0
+    private var cooldown: [BehaviourState: Double] = [:]
+    private var afterGrip: BehaviourState = .idle
+    private var embarrassed = false
+    private var lookPoints: [(point: Vec2, dwell: Double)] = []
+    private var glanceTimer = 0.0
+    private var curiousSpot = Vec2.zero
+    private var curiousPhase = 0
+    private var phaseTime = 0.0
+    private var lastRestWasLong = false
+    private var sleepSide = 1.0
+    private var nextStretch = 0.0
+    private var stretchTime: Double?
+    private var drawnWaveOverride: Double?
+    private var cursorPhase = 0
+    private var startleFrom = Vec2.zero
+    private var tiltTimer = 0.0
+    private var turningToCursor = false
+    private var followRunning = false
+
+    public init() {}
+
+    // MARK: Update
+
+    public mutating func update(dt: Double, context c: Context, rng: inout SeededRandom) {
+        stateTime += dt
+        phaseTime += dt
+        for k in cooldown.keys { cooldown[k]! -= dt }
+
+        if updateAttention(dt, c, &rng) { return }
+
+        switch state {
+        case .idle:
+            glanceTimer -= dt
+            if glanceTimer <= 0 {
+                // The eyes wander to random nearby spots.
+                glanceTimer = rng.range(0.8, 2.6)
+                lookTarget = c.position + Vec2.fromAngle(c.heading + rng.range(-1.4, 1.4)) * (rng.range(1, 4) * c.length)
+            }
+            if stateTime >= duration { chooseNext(c, &rng) }
+
+        case .walk, .run, .climb:
+            lookTarget = target
+            if c.arrived || target.map({ !c.world.contains($0, margin: 0) }) ?? true || stateTime > 25 {
+                enter(.grip, c, &rng)
+            }
+
+        case .grip:
+            if stateTime >= duration {
+                let next = afterGrip
+                afterGrip = .idle
+                enter(next, c, &rng)
+            }
+
+        case .look:
+            guard let current = lookPoints.first else { enter(.idle, c, &rng, rest: rng.range(0.4, 1.4)); break }
+            lookTarget = current.point
+            let want = (current.point - c.position).angle
+            // Turn the body when the head alone can't reach.
+            face = abs(GMath.wrapAngle(want - c.heading)) > expression.maxHeadYaw + 0.15 ? want : nil
+            if phaseTime >= current.dwell {
+                lookPoints.removeFirst()
+                phaseTime = 0
+            }
+
+        case .curious:
+            updateCurious(c, &rng)
+
+        case .fall:
+            if c.fallLanded || stateTime > 5 {
+                afterGrip = .look
+                embarrassed = true
+                enter(.grip, c, &rng)
+            }
+
+        case .sleep:
+            nextStretch -= dt
+            if let t = stretchTime {
+                // A tiny stretch in its sleep: legs and toes reach out, then relax.
+                let s = sin(.pi * GMath.clamp(t / 1.6, 0, 1))
+                expression.legExtend = 1 + 0.1 * s
+                expression.toeSpread = 0.35 + 0.55 * s
+                expression.headScale = 1 + 0.03 * s
+                stretchTime = t + dt > 1.6 ? nil : t + dt
+            } else if nextStretch <= 0 {
+                stretchTime = 0
+                nextStretch = rng.range(8, 14)
+            }
+            if stateTime >= duration { enter(.waking, c, &rng) }
+
+        case .waking:
+            let t = stateTime
+            // Sleepy slits, half open, a firm blink, then wide awake.
+            expression.eyeOpen = t < 0.45 ? 0.18 : t < 0.9 ? 0.75 : t < 1.05 ? 0.0 : 1.0
+            let s = sin(.pi * GMath.clamp((t - 0.25) / 1.3, 0, 1))
+            expression.legExtend = 1 + 0.13 * s
+            expression.toeSpread = 0.5 + 0.5 * s
+            expression.headScale = 1 + 0.05 * s
+            if t >= 1.9 { enter(.idle, c, &rng, rest: rng.range(0.8, 2.0)) }
+
+        case .notice:
+            lookTarget = attention.gazeTarget ?? lookTarget
+            faceCursor(c, delay: 0.25)  // freeze first, then turn if the head can't reach
+            if stateTime >= duration { enterDrive(c, &rng) }
+
+        case .watch:
+            lookTarget = attention.gazeTarget ?? lookTarget
+            faceCursor(c)
+            // The odd head tilt: held to one side for a moment.
+            tiltTimer -= dt
+            if tiltTimer <= 0 {
+                if headTilt != 0 {
+                    headTilt = 0
+                    tiltTimer = rng.range(2.0, 5.5)
+                } else {
+                    headTilt = rng.sign() * rng.range(0.28, 0.42)
+                    tiltTimer = rng.range(0.6, 1.2)
+                }
+            }
+            if attention.wantsPounce && stateTime > 0.8 {
+                enter(.pounce, c, &rng)
+            } else if stateTime > 0.5 && attention.drive == .follow {
+                enter(.follow, c, &rng)
+            } else if stateTime > 0.5 && attention.drive == .approach {
+                enter(.approach, c, &rng)
+            }
+
+        case .approach, .follow:
+            lookTarget = attention.gazeTarget ?? target
+            guard retarget(c) else { enter(.watch, c, &rng); break }
+            if state == .approach && attention.drive == .follow {
+                enter(.follow, c, &rng)
+                break
+            }
+            if state == .follow { setFollowPace(c, &rng) }
+            let near = target.map { $0.distance(to: c.position) < 0.4 * c.length } ?? true
+            if c.arrived || (attention.drive == .watch && (state == .approach || near)) || stateTime > 30 {
+                enter(.watch, c, &rng)
+            }
+
+        case .startle:
+            updateStartle(c, &rng)
+
+        case .pounce:
+            updatePounce(c, &rng)
+        }
+    }
+
+    // MARK: Cursor
+
+    /// Runs perception and reacts to its events. True when it switched state.
+    private mutating func updateAttention(_ dt: Double, _ c: Context, _ rng: inout SeededRandom) -> Bool {
+        let sensitivity: Double = switch state {
+        case .sleep: 0.35
+        case .fall: 0
+        case .waking: 0.6
+        default: 1
+        }
+        let event = attention.update(dt: dt, cursor: c.cursor, observer: c.position, size: c.length,
+                                     sensitivity: sensitivity, rng: &rng)
+        switch event {
+        case .startled(let from) where state != .fall:
+            startleFrom = from
+            enter(.startle, c, &rng)
+            return true
+        case .noticed where state == .sleep:
+            enter(.waking, c, &rng)
+            return true
+        case .lostInterest where state.isCursorDriven:
+            // Let a dart or a lunge play out; they end in idle when nobody is interested.
+            if state == .startle || (state == .pounce && cursorPhase >= 2) { return false }
+            leaveCursor(c, &rng)
+            return true
+        default:
+            break
+        }
+        if attention.isEngaged && !state.isCursorDriven && Self.interruptible.contains(state) {
+            enter(.notice, c, &rng)
+            return true
+        }
+        if !attention.isEngaged && state.isCursorDriven && state != .startle && state != .pounce {
+            leaveCursor(c, &rng)
+            return true
+        }
+        // Peripheral glance: the eyes flick toward movement before it really notices.
+        if !state.isCursorDriven, let g = attention.gazeTarget, state == .idle || state == .look || state == .curious {
+            lookTarget = g
+        }
+        return false
+    }
+
+    /// Normal behaviour the pointer may interrupt.
+    private static let interruptible: Set<BehaviourState> = [.idle, .walk, .run, .look, .climb, .curious]
+
+    /// Back to Phase 2 wandering: a short rest, sometimes glancing away first.
+    private mutating func leaveCursor(_ c: Context, _ rng: inout SeededRandom) {
+        if rng.chance(0.35) && (cooldown[.look] ?? 0) <= 0 {
+            enter(.look, c, &rng)
+        } else {
+            enter(.idle, c, &rng, rest: rng.range(0.6, 1.8))
+        }
+    }
+
+    /// From notice / startle / pounce to whatever the attention drive asks for.
+    private mutating func enterDrive(_ c: Context, _ rng: inout SeededRandom) {
+        guard attention.isEngaged else { leaveCursor(c, &rng); return }
+        switch attention.drive {
+        case .follow: enter(.follow, c, &rng)
+        case .approach: enter(.approach, c, &rng)
+        default: enter(.watch, c, &rng)
+        }
+    }
+
+    /// Turns the body toward the pointer when the neck can't reach, with
+    /// hysteresis so it doesn't keep nudging around the limit.
+    private mutating func faceCursor(_ c: Context, delay: Double = 0) {
+        guard phaseTime >= delay, let p = c.cursor?.position ?? attention.gazeTarget,
+              p.distance(to: c.position) > 0.4 * c.length else { face = nil; return }
+        let want = (p - c.position).angle
+        let off = abs(GMath.wrapAngle(want - c.heading))
+        if off > expression.maxHeadYaw + 0.25 { turningToCursor = true }
+        if off < 0.18 { turningToCursor = false }
+        face = turningToCursor ? want : nil
+    }
+
+    /// Moves the target to the comfortable watching distance on the line from
+    /// the pointer to the gecko. False when there's no reachable spot.
+    private mutating func retarget(_ c: Context) -> Bool {
+        guard let p = c.cursor?.position else { return target != nil }
+        let L = c.length
+        let away = (c.position - p).normalized(or: -Vec2.fromAngle(c.heading))
+        var want = p + away * (attention.comfortDistance * L)
+        if !c.world.contains(want, margin: 0.6 * L) { want = c.world.nearestValidPoint(to: want, margin: 0.6 * L) }
+        guard c.world.pathIsClear(from: c.position, to: want, margin: 0.25 * L) else { return false }
+        if target.map({ $0.distance(to: want) > 0.2 * L }) ?? true { target = want }
+        return true
+    }
+
+    /// Walks when close, runs when far behind (with hysteresis).
+    private mutating func setFollowPace(_ c: Context, _ rng: inout SeededRandom) {
+        let L = c.length, m = c.speedMultiplier
+        let dist = target.map { $0.distance(to: c.position) / L } ?? 0
+        let run = followRunning ? dist > 2.0 : dist > 3.5
+        if run != followRunning || cruiseSpeed == 0 {
+            followRunning = run
+            var e = expression
+            if run {
+                cruiseSpeed = rng.range(3.4, 4.3) * L * m
+                waveGain = 1.7; drawnWaveOverride = 3.1
+                e.toeSpread = 0.35; e.padScale = 1; e.tailSwing = 0.17; e.maxHeadYaw = 0.2
+                e.breathPeriod = 1.6; e.breathDepth = 0.05; e.pupil = 1.25
+            } else {
+                cruiseSpeed = rng.range(1.2, 1.7) * L * m
+                waveGain = 1; drawnWaveOverride = nil
+                e.toeSpread = 0.45; e.padScale = 1; e.tailSwing = 0.06; e.maxHeadYaw = 0.35
+                e.breathPeriod = 2.4; e.breathDepth = 0.035; e.pupil = 1.25
+            }
+            expression = e
+        }
+        if !run {
+            // Speed up a little when falling behind.
+            cruiseSpeed = GMath.clamp(1.1 + 0.3 * dist, 1.2, 2.0) * L * m
+        }
+    }
+
+    private mutating func updateStartle(_ c: Context, _ rng: inout SeededRandom) {
+        switch cursorPhase {
+        case 0:  // dart away
+            lookTarget = target
+            if c.arrived || target == nil || phaseTime > 1.6 {
+                cursorPhase = 1; phaseTime = 0
+                target = nil
+                accelScale = 2
+                maxTurnRate = 5
+                duration = rng.range(1.2, 2.4)
+                var e = Expression()
+                e.eyeWide = 1.2; e.pupil = 0.7; e.legExtend = 0.9; e.headScale = 0.96
+                e.breathPeriod = 1.2; e.breathDepth = 0.05; e.maxHeadYaw = 0.6; e.toeSpread = 0.9; e.padScale = 1.25
+                expression = e
+                drawnWaveOverride = nil; waveGain = 1
+            }
+        default:  // freeze, then look back over the shoulder: head first, then the body
+            lookTarget = attention.gazeTarget ?? startleFrom
+            faceCursor(c, delay: 0.35)
+            if phaseTime >= duration {
+                if attention.isEngaged { enterDrive(c, &rng) } else { enter(.idle, c, &rng, rest: rng.range(0.8, 2)) }
+            }
+        }
+    }
+
+    private mutating func updatePounce(_ c: Context, _ rng: inout SeededRandom) {
+        let L = c.length
+        let p = c.cursor?.position ?? attention.gazeTarget ?? (c.position + Vec2.fromAngle(c.heading) * L)
+        switch cursorPhase {
+        case 0:  // crouch and aim
+            lookTarget = p
+            face = (p - c.position).angle
+            let off = abs(GMath.wrapAngle(face! - c.heading))
+            if off < 0.15 || phaseTime > 0.9 {
+                cursorPhase = 1; phaseTime = 0
+                pounceWiggle = 1
+            }
+        case 1:  // wiggle the hips, tail tip twitching
+            lookTarget = p
+            face = (p - c.position).angle
+            if let cur = c.cursor, cur.isMoving, cur.speed > 1.0 * L {
+                // It moved: never mind.
+                pounceWiggle = 0
+                enterDrive(c, &rng)
+                return
+            }
+            if phaseTime >= duration {
+                cursorPhase = 2; phaseTime = 0
+                pounceWiggle = 0
+                face = nil
+                let d = p.distance(to: c.position)
+                let dir = (p - c.position).normalized(or: Vec2.fromAngle(c.heading))
+                // Stop just short of the pointer.
+                var t = c.position + dir * max(0.2 * L, d - rng.range(0.2, 0.38) * L)
+                if !c.world.contains(t, margin: 0.4 * L) { t = c.world.nearestValidPoint(to: t, margin: 0.4 * L) }
+                target = t
+                cruiseSpeed = rng.range(6.5, 7.5) * L * c.speedMultiplier
+                accelScale = 3
+                waveGain = 0.5; drawnWaveOverride = 0.6
+                maxTurnRate = 4
+                var e = expression
+                e.legExtend = 1.12; e.eyeWide = 1.15; e.pupil = 1.6; e.toeSpread = 0.5; e.padScale = 1
+                e.tailSwing = 0.12; e.maxHeadYaw = 0.15; e.headScale = 1.02
+                expression = e
+            }
+        case 2:  // lunge
+            lookTarget = p
+            if c.arrived || phaseTime > 0.7 {
+                cursorPhase = 3; phaseTime = 0
+                target = nil
+                squashPulses += 1
+                duration = rng.range(0.5, 0.9)
+                var e = expression
+                e.legExtend = 1; e.toeSpread = 1; e.padScale = 1.4; e.pupil = 1.3; e.eyeWide = 1.05; e.maxHeadYaw = 0.5
+                e.tailSwing = 0.05
+                expression = e
+            }
+        default:  // got it? (it didn't)
+            lookTarget = attention.gazeTarget ?? p
+            if phaseTime >= duration {
+                if attention.isEngaged { enterDrive(c, &rng) } else { enter(.idle, c, &rng, rest: rng.range(0.6, 1.5)) }
+            }
+        }
+    }
+
+    private mutating func updateCurious(_ c: Context, _ rng: inout SeededRandom) {
+        let want = (curiousSpot - c.position).angle
+        let off = abs(GMath.wrapAngle(want - c.heading))
+        switch curiousPhase {
+        case 0:  // orient toward the spot
+            face = off > 0.6 ? want : nil
+            if off < 0.75 || phaseTime > 1.3 {
+                curiousPhase = 1; phaseTime = 0
+                duration = rng.range(1.3, 2.2)
+                curiousWiggle = 1
+            }
+        case 1:  // head tilts back and forth, eyes wide
+            face = nil
+            if phaseTime >= duration {
+                curiousWiggle = 0
+                let approach = curiousSpot - (curiousSpot - c.position).normalized() * (0.45 * c.length)
+                if rng.chance(0.55), c.world.contains(approach, margin: 0.6 * c.length),
+                   c.world.pathIsClear(from: c.position, to: approach, margin: 0.3 * c.length) {
+                    curiousPhase = 2; phaseTime = 0
+                    target = approach
+                    cruiseSpeed = 0.8 * c.length * c.speedMultiplier
+                } else {
+                    enter(.idle, c, &rng, rest: rng.range(0.5, 1.5))
+                }
+            }
+        default:  // creep closer
+            if c.arrived || stateTime > 20 { enter(.grip, c, &rng) }
+        }
+    }
+
+    // MARK: Choosing
+
+    private mutating func chooseNext(_ c: Context, _ rng: inout SeededRandom) {
+        var options: [(BehaviourState, Double)] = [(.walk, 40), (.run, 12), (.look, 16), (.curious, 12), (.climb, 7)]
+        if fallRoom(c) >= 0.8 * c.length { options.append((.fall, 5)) }
+        // Long rests often turn into a nap.
+        if lastRestWasLong { options.append((.sleep, 45)) }
+        options = options.filter { (cooldown[$0.0] ?? 0) <= 0 }
+        let total = options.reduce(0) { $0 + $1.1 }
+        var pick = rng.range(0, total)
+        var choice = BehaviourState.walk
+        for (s, w) in options {
+            if pick < w { choice = s; break }
+            pick -= w
+        }
+        enter(choice, c, &rng)
+    }
+
+    /// Room below the gecko on its own display (falls never cross displays).
+    private func fallRoom(_ c: Context) -> Double {
+        guard let area = c.world.area(containing: c.position) else { return 0 }
+        return c.position.y - (area.minY + 0.7 * c.length)
+    }
+
+    /// Enters a state from outside (preview tool, tests, later phases).
+    public mutating func force(_ s: BehaviourState, context c: Context, rng: inout SeededRandom) {
+        enter(s, c, &rng)
+    }
+
+    private mutating func enter(_ s: BehaviourState, _ c: Context, _ rng: inout SeededRandom, rest: Double? = nil) {
+        let previous = state
+        state = s
+        stateTime = 0
+        phaseTime = 0
+        entries[s, default: 0] += 1
+        target = nil
+        face = nil
+        cruiseSpeed = 0
+        gaitMode = .trot
+        waveGain = 1
+        maxTurnRate = 7
+        curiousWiggle = 0
+        stretchTime = nil
+        drawnWaveOverride = nil
+        accelScale = 1
+        headTilt = 0
+        pounceWiggle = 0
+        cursorPhase = 0
+        turningToCursor = false
+        followRunning = false
+        var e = Expression()
+        let L = c.length, m = c.speedMultiplier
+
+        switch s {
+        case .idle:
+            lastRestWasLong = rest == nil && rng.chance(0.15)
+            let r = rest ?? (lastRestWasLong ? rng.range(6, 12) : rng.range(0.6, 3.5))
+            duration = r / max(0.3, m)
+            glanceTimer = rng.range(0.3, 1.0)
+            if previous == .waking { lastRestWasLong = false }
+
+        case .walk, .run:
+            let dash = s == .run
+            cruiseSpeed = (dash ? rng.range(3.6, 5.0) : rng.range(1.0, 1.7)) * L * m
+            target = destination(c, &rng, distance: dash ? (2.5, 6) : (1, 4))
+            if dash {
+                waveGain = 1.7
+                drawnWaveOverride = 3.1  // a stronger drawn S-wave (rear body and tail); steering keeps the old gain
+                e.toeSpread = 0.35; e.padScale = 1; e.tailSwing = 0.17; e.maxHeadYaw = 0.15
+                e.breathPeriod = 1.6; e.breathDepth = 0.05; e.pupil = 1.15
+                cooldown[.run] = 6
+            } else {
+                e.toeSpread = 0.45; e.padScale = 1; e.tailSwing = 0.06; e.maxHeadYaw = 0.3; e.breathPeriod = 2.6
+            }
+
+        case .climb:
+            gaitMode = .crawl
+            waveGain = 0.5
+            maxTurnRate = 0.9
+            cruiseSpeed = 0.16 * L * m
+            target = destination(c, &rng, distance: (0.6, 1.4))
+            e.toeSpread = 0.8; e.padScale = 1.18; e.tailSwing = 0.03; e.maxHeadYaw = 0.25
+            cooldown[.climb] = 20
+
+        case .grip:
+            duration = previous == .fall ? 0.7 : 0.5
+            e.toeSpread = 1; e.padScale = 1.4; e.maxHeadYaw = 0.3; e.eyeOpen = 0.9
+
+        case .look:
+            lookPoints = []
+            if embarrassed {
+                // Quick glances to both sides: did anyone see that?
+                var side = rng.sign()
+                for _ in 0..<Int(rng.range(4, 6)) {
+                    let a = c.heading + side * rng.range(0.5, 1.2)
+                    lookPoints.append((c.position + Vec2.fromAngle(a) * (2 * L), rng.range(0.3, 0.55)))
+                    side = -side
+                }
+                e.eyeOpen = 0.72; e.pupil = 0.85
+                embarrassed = false
+            } else {
+                for _ in 0..<Int(rng.range(2, 5)) {
+                    let a = c.heading + rng.range(-2.4, 2.4)
+                    lookPoints.append((c.position + Vec2.fromAngle(a) * (rng.range(1.5, 5) * L), rng.range(0.6, 1.5)))
+                }
+                e.pupil = 1.05
+                cooldown[.look] = 5
+            }
+            e.maxHeadYaw = 0.65
+
+        case .curious:
+            curiousSpot = c.position + Vec2.fromAngle(c.heading) * (2 * L)
+            for _ in 0..<10 {
+                let p = c.position + Vec2.fromAngle(c.heading + rng.range(-2.2, 2.2)) * (rng.range(1.5, 3.5) * L)
+                if c.world.contains(p, margin: 0.4 * L) { curiousSpot = p; break }
+            }
+            lookTarget = curiousSpot
+            curiousPhase = 0
+            e.maxHeadYaw = 0.7; e.eyeWide = 1.14; e.pupil = 1.3; e.headScale = 1.03
+            cooldown[.curious] = 12
+
+        case .fall:
+            fallDistance = min(rng.range(0.6, 1.5) * L, max(0.2 * L, fallRoom(c) - 0.3 * L))
+            e.eyeWide = 1.18; e.pupil = 0.7; e.tailSwing = 0.2; e.toeSpread = 0.9; e.maxHeadYaw = 0.3
+            cooldown[.fall] = 45
+
+        case .sleep:
+            duration = rng.range(18, 45) / max(0.5, m)
+            sleepSide = rng.sign()
+            nextStretch = rng.range(5, 10)
+            // The head turns a little toward the curled tail.
+            lookTarget = c.position + Vec2.fromAngle(c.heading + sleepSide * 1.2) * L
+            e.eyeOpen = 0; e.breathPeriod = 5.8; e.breathDepth = 0.07; e.tailCurl = sleepSide * 0.3
+            e.tailSwing = 0.012; e.toeSpread = 0.35; e.padScale = 1; e.maxHeadYaw = 0.3; e.pupil = 0.8
+            cooldown[.sleep] = 120
+            lastRestWasLong = false
+
+        case .waking:
+            e.eyeOpen = 0.18; e.breathDepth = 0.06; e.maxHeadYaw = 0.4
+
+        case .notice:
+            duration = rng.range(0.5, 1.0)
+            maxTurnRate = 5
+            lookTarget = attention.gazeTarget ?? lookTarget
+            e.eyeWide = 1.16; e.pupil = 1.4; e.headScale = 1.03; e.legExtend = 0.95; e.maxHeadYaw = 0.6
+            e.breathPeriod = 1.8; e.tailSwing = 0.02; e.toeSpread = 0.8; e.padScale = 1.2
+
+        case .watch:
+            tiltTimer = rng.range(1.0, 3.0)
+            maxTurnRate = 4.5
+            e.eyeWide = 1.08; e.pupil = 1.25; e.maxHeadYaw = 0.6; e.tailSwing = 0.04; e.legExtend = 0.97
+            e.breathPeriod = 2.6; e.toeSpread = 0.75; e.padScale = 1.15
+
+        case .approach:
+            // Low and slow, like stalking.
+            cruiseSpeed = rng.range(0.55, 0.8) * L * m
+            waveGain = 0.6
+            maxTurnRate = 3
+            target = nil
+            e.legExtend = 0.9; e.toeSpread = 0.5; e.padScale = 1; e.maxHeadYaw = 0.4; e.eyeWide = 1.08
+            e.pupil = 1.3; e.tailSwing = 0.03; e.headScale = 0.98
+            if !retarget(c) { target = nil }
+
+        case .follow:
+            e.eyeWide = 1.08
+            expression = e
+            if !retarget(c) { target = nil }
+            setFollowPace(c, &rng)
+            e = expression
+
+        case .startle:
+            squashPulses += 1
+            cursorPhase = 0
+            accelScale = 2.2
+            maxTurnRate = 12
+            waveGain = 1.8; drawnWaveOverride = 3.1
+            cruiseSpeed = rng.range(5.2, 6.4) * L * m
+            target = fleeTarget(c, &rng)
+            e.eyeWide = 1.25; e.pupil = 0.6; e.maxHeadYaw = 0.2; e.tailSwing = 0.2; e.toeSpread = 0.4; e.padScale = 1
+            e.breathPeriod = 1.0; e.breathDepth = 0.05
+            if target == nil { duration = 0 }
+
+        case .pounce:
+            attention.didPounce(rng: &rng)
+            duration = rng.range(0.9, 1.7)  // wiggle time
+            maxTurnRate = 4
+            e.legExtend = 0.84; e.headScale = 0.97; e.toeSpread = 1; e.padScale = 1.3; e.pupil = 1.55
+            e.eyeWide = 1.08; e.maxHeadYaw = 0.35; e.tailSwing = 0.08; e.breathPeriod = 1.4
+        }
+        expression = e
+    }
+
+    /// Somewhere 2–3 lengths away from the pointer that is on the desktop; nil
+    /// when cornered (then it only flinches).
+    private func fleeTarget(_ c: Context, _ rng: inout SeededRandom) -> Vec2? {
+        let L = c.length
+        let away = (c.position - startleFrom).normalized(or: -Vec2.fromAngle(c.heading))
+        let side = rng.sign()
+        let dist = rng.range(2.0, 3.2) * L
+        for a in [0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0] {
+            let p = c.position + away.rotated(by: a * side) * dist
+            if c.world.contains(p, margin: 0.6 * L), c.world.pathIsClear(from: c.position, to: p, margin: 0.3 * L) {
+                return p
+            }
+        }
+        return nil
+    }
+
+    /// A destination that keeps the gecko on the desktop (and off gaps
+    /// between displays). Mostly forward, sometimes far or on another display.
+    private func destination(_ c: Context, _ rng: inout SeededRandom, distance: (Double, Double)) -> Vec2 {
+        let L = c.length
+        let margin = 0.7 * L
+        let current = c.world.area(containing: c.position)
+        for attempt in 0..<16 {
+            let candidate: Vec2
+            if attempt < 12 {
+                let angle = c.heading + rng.range(-1.9, 1.9)
+                candidate = c.position + Vec2.fromAngle(angle, length: rng.range(distance.0, distance.1) * L)
+            } else {
+                let area = (rng.chance(0.25) ? c.world.areas.randomElement(using: &rng) : current) ?? c.world.areas[0]
+                let inner = area.insetBy(margin)
+                candidate = Vec2(rng.range(inner.minX, max(inner.minX, inner.maxX)),
+                                 rng.range(inner.minY, max(inner.minY, inner.maxY)))
+            }
+            if c.world.contains(candidate, margin: margin),
+               c.world.pathIsClear(from: c.position, to: candidate, margin: margin * 0.4) {
+                return candidate
+            }
+        }
+        // Nothing suitable (tiny screen?): head back toward a safe spot.
+        return c.world.nearestValidPoint(to: c.position, margin: margin)
+    }
+
+    /// Rests for a moment (after being placed somewhere new).
+    public mutating func forceRest(_ seconds: Double, context c: Context, rng: inout SeededRandom) {
+        enter(.idle, c, &rng, rest: seconds)
+    }
+
+    /// True in states where only breathing, blinking and the eyes move.
+    public var isRestful: Bool { state == .idle || state == .sleep }
+}

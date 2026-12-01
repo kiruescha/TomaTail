@@ -1,0 +1,95 @@
+import AppKit
+import GeckoCore
+import GeckoRender
+
+/// Menu bar item. The window interaction toggle arrives with Phase 4.
+@MainActor
+final class StatusMenu: NSObject, NSMenuDelegate {
+    var settings: AppSettings
+    var onChange: ((AppSettings) -> Void)?
+    var isPaused = false
+    var onPauseToggle: ((Bool) -> Void)?
+
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let menu = NSMenu()
+
+    init(settings: AppSettings) {
+        self.settings = settings
+        super.init()
+        item.button?.image = Self.makeIcon()
+        item.button?.toolTip = "Gecko"
+        menu.delegate = self
+        item.menu = menu
+    }
+
+    // Rebuilt each time it opens so checkmarks and titles are current.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        menu.addItem(action(settings.isVisible ? "Hide Gecko" : "Show Gecko", #selector(toggleVisible), key: "g"))
+        let pause = action(isPaused ? "Resume Moving" : "Pause Moving", #selector(togglePause))
+        pause.isEnabled = settings.isVisible
+        menu.addItem(pause)
+        let follow = action("Follow Cursor", #selector(toggleFollowCursor))
+        follow.state = settings.followsCursor ? .on : .off
+        menu.addItem(follow)
+        menu.addItem(.separator())
+        menu.addItem(submenu("Size", AppSettings.Size.allCases.map { ($0.title, $0 == settings.size, $0.rawValue) },
+                             #selector(pickSize(_:))))
+        menu.addItem(submenu("Animation Speed", AppSettings.Speed.allCases.map { ($0.title, $0 == settings.speed, $0.rawValue) },
+                             #selector(pickSpeed(_:))))
+        menu.addItem(.separator())
+        menu.addItem(action("Quit Gecko", #selector(quit), key: "q"))
+    }
+
+    private func action(_ title: String, _ sel: Selector, key: String = "") -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+        i.target = self
+        return i
+    }
+
+    private func submenu(_ title: String, _ options: [(String, Bool, String)], _ sel: Selector) -> NSMenuItem {
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        for (t, on, id) in options {
+            let i = action(t, sel)
+            i.state = on ? .on : .off
+            i.representedObject = id
+            sub.addItem(i)
+        }
+        parent.submenu = sub
+        return parent
+    }
+
+    @objc private func toggleVisible() { settings.isVisible.toggle(); onChange?(settings) }
+    @objc private func toggleFollowCursor() { settings.followsCursor.toggle(); onChange?(settings) }
+    @objc private func togglePause() { isPaused.toggle(); onPauseToggle?(isPaused) }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc private func pickSize(_ sender: NSMenuItem) {
+        guard let s = (sender.representedObject as? String).flatMap(AppSettings.Size.init(rawValue:)) else { return }
+        settings.size = s; onChange?(settings)
+    }
+
+    @objc private func pickSpeed(_ sender: NSMenuItem) {
+        guard let s = (sender.representedObject as? String).flatMap(AppSettings.Speed.init(rawValue:)) else { return }
+        settings.speed = s; onChange?(settings)
+    }
+
+    /// Menu bar icon drawn from the gecko itself (a template image, so macOS
+    /// tints it for light/dark menu bars).
+    static func makeIcon() -> NSImage {
+        let sim = GeckoSimulation(settings: .init(length: 100), world: World(areas: [Rect(x: -200, y: -200, width: 400, height: 400)]),
+                                  start: Vec2(0, 50), heading: .pi / 2)
+        let pose = sim.pose()
+        let b = pose.bounds
+        let side = max(b.width, b.height)
+        let area = Rect(x: b.center.x - side / 2, y: b.center.y - side / 2, width: side, height: side)
+        let px = 36.0  // 18 pt @2x
+        let image = ImageExport.render(area: area, scale: px / side, background: nil) { canvas in
+            GeckoPainter().paint(pose, on: canvas, style: .silhouette(RGBA(0, 0, 0)))
+        }
+        let ns = image.map { NSImage(cgImage: $0, size: NSSize(width: 18, height: 18)) } ?? NSImage()
+        ns.isTemplate = true
+        return ns
+    }
+}

@@ -1,0 +1,38 @@
+import Foundation
+
+/// User preferences, persisted in UserDefaults.
+struct AppSettings: Equatable {
+    enum Size: String, CaseIterable { case small, medium, large
+        var length: Double { switch self { case .small: 80; case .medium: 110; case .large: 150 } }
+        var title: String { rawValue.capitalized }
+    }
+
+    enum Speed: String, CaseIterable { case calm, normal, lively
+        var multiplier: Double { switch self { case .calm: 0.65; case .normal: 1; case .lively: 1.4 } }
+        var title: String { rawValue.capitalized }
+    }
+
+    var size: Size = .medium
+    var speed: Speed = .normal
+    var isVisible = true
+    /// Phase 3: the gecko notices, watches, follows and pounces at the pointer.
+    var followsCursor = true
+
+    private static let defaults = UserDefaults.standard
+
+    static func load() -> AppSettings {
+        var s = AppSettings()
+        if let v = defaults.string(forKey: "size").flatMap(Size.init(rawValue:)) { s.size = v }
+        if let v = defaults.string(forKey: "speed").flatMap(Speed.init(rawValue:)) { s.speed = v }
+        if defaults.object(forKey: "visible") != nil { s.isVisible = defaults.bool(forKey: "visible") }
+        if defaults.object(forKey: "followCursor") != nil { s.followsCursor = defaults.bool(forKey: "followCursor") }
+        return s
+    }
+
+    func save() {
+        Self.defaults.set(size.rawValue, forKey: "size")
+        Self.defaults.set(speed.rawValue, forKey: "speed")
+        Self.defaults.set(isVisible, forKey: "visible")
+        Self.defaults.set(followsCursor, forKey: "followCursor")
+    }
+}
