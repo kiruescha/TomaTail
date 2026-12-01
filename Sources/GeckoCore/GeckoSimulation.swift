@@ -101,6 +101,13 @@ public final class GeckoSimulation {
     public var drawLayer: DrawLayer { surfaces.drawLayer }
     private var coveredTime = 0.0
     private var hiddenTime = 0.0
+    /// Walking in on a new desktop: the body starts beyond the screen edge.
+    /// The only time any of it may be off screen.
+    public private(set) var isArriving = false
+    private var arrivingTime = 0.0
+    private var stallTime = 0.0
+    private var bestDistance = Double.infinity
+    private var stallTarget: Vec2?
     private var carriedRecently = 0.0
 
     private var plan: BodyPlan
@@ -201,6 +208,8 @@ public final class GeckoSimulation {
         place(at: Vec2(x, y))
         hiddenTime = 0
         coveredTime = 0
+        isArriving = true
+        arrivingTime = 0
         let into = rng.range(1.6, 3.0) * L * (fromRight ? -1 : 1)
         behaviour.walkIn(to: Vec2(x + into, y), context: context(), rng: &rng)
         stateChanged()
@@ -251,7 +260,11 @@ public final class GeckoSimulation {
         // Even when paused the gecko stays on its window if that moves.
         if let scene { applyScene(scene, dt: rawDt) } else if surfaces.scene != .empty || surfaces.surface != .desktop { surfaces.reset() }
         guard !isPaused else { return }
-        defer { checkCover(min(rawDt, 0.1)) }
+        defer {
+            checkCover(min(rawDt, 0.1))
+            keepOnScreen(min(rawDt, 0.1))
+            unstick(min(rawDt, 0.1))
+        }
         var remaining = min(rawDt, 0.1)
         // Fixed-size sub-steps keep the springs stable at low frame rates.
         while remaining > 1e-6 {
@@ -309,7 +322,7 @@ public final class GeckoSimulation {
     private func applyScene(_ scene: DesktopScene, dt: Double) {
         for event in surfaces.update(scene: scene, dt: dt, anchor: locomotion.position) {
             switch event {
-            case .carried(let d, _) where !world.contains(locomotion.position + d, margin: 0.4 * settings.length):
+            case .carried(let d, _) where carryWouldLeaveScreen(d):
                 // Its window is being dragged off the screen: it lets go and stays.
                 _ = surfaces.letGo(anchor: locomotion.position)
             case .carried(let d, let speed):
@@ -325,6 +338,66 @@ public final class GeckoSimulation {
             }
         }
         if behaviour.state != lastState { stateChanged() }
+    }
+
+    // MARK: Staying on screen
+
+    /// Points that must stay on screen: the spine from snout to tail tip and
+    /// the feet. Each needs `bodyRoom` of space around it (body width, toes).
+    private var bodyPoints: [Vec2] { spine.points + gait.legs.map(\.foot) }
+    private var bodyRoom: Double { 0.07 * settings.length }
+
+    /// True when the body would end up (further) off screen if carried by `d`.
+    private func carryWouldLeaveScreen(_ d: Vec2) -> Bool {
+        guard let push = world.pushInside(bodyPoints.map { $0 + d }, radius: bodyRoom) else { return false }
+        let now = world.pushInside(bodyPoints, radius: bodyRoom)?.length ?? 0
+        return push.length > now + 0.5
+    }
+
+    /// The whole body stays on the visible desktop, whatever the behaviour
+    /// did: anything that strays off screen (the tail swinging out at an
+    /// edge, a display that changed) is eased back in. Walking in on a new
+    /// desktop is the only exception, until the body is fully in.
+    private func keepOnScreen(_ dt: Double) {
+        let L = settings.length
+        let push = world.pushInside(bodyPoints, radius: bodyRoom)
+        if isArriving {
+            arrivingTime += dt
+            // In, or something kept it from walking in: back to normal (and
+            // the push below brings it in).
+            if push == nil || arrivingTime > 5 || behaviour.state != .walk {
+                isArriving = false
+                behaviour.arrived()
+            }
+            if isArriving { return }
+        }
+        guard let push else { return }
+        // Gentle for a stray tail, quicker the further out it is.
+        let speed = (1.5 + 4 * min(1, push.length / L)) * L
+        carry(by: push.normalized() * min(push.length, speed * dt))
+    }
+
+    /// A gecko making no progress toward its goal for a few seconds (stuck
+    /// against something, or the goal became unreachable) gives up on it.
+    private func unstick(_ dt: Double) {
+        guard behaviour.state != .fall, let target = behaviour.target else {
+            stallTime = 0; stallTarget = nil; return
+        }
+        let d = target.distance(to: locomotion.position)
+        if stallTarget.map({ $0.distance(to: target) > 0.3 * settings.length }) ?? true {
+            stallTarget = target; bestDistance = d; stallTime = 0
+        }
+        if d < bestDistance - 0.1 * settings.length {
+            bestDistance = d; stallTime = 0
+        } else {
+            stallTime += dt
+        }
+        let goalOffScreen = !world.containsDisc(target, radius: 0.3 * settings.length)
+        if stallTime > 3.5 || (goalOffScreen && !isArriving) {
+            stallTime = 0; stallTarget = nil
+            behaviour.forceRest(0.6, context: context(), rng: &rng)
+            if behaviour.state != lastState { stateChanged() }
+        }
     }
 
     /// Moves the whole gecko with its window.

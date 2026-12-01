@@ -79,7 +79,7 @@ final class SelfTest {
                  y: GMath.clamp(r.minY, area.minY + 10, area.maxY - r.height - 10), width: r.width, height: r.height)
         }
         var frame: Rect?
-        dragging = t > 1.3 && t < 5.6
+        dragging = (t > 1.3 && t < 5.6) || (t > 6 && t < 8.6)
         if t < 9 {
             if winFrame == nil || t < dt * 1.5 {
                 // Opens under the gecko, its head in the upper middle.
@@ -94,6 +94,9 @@ final class SelfTest {
                 let w = 2 * Double.pi * u / 4  // one loop, back where it started
                 f.origin += Vec2(amp.x * sin(w), amp.y * (1 - cos(w)) / 2)
                 f = fit(f)
+            } else if t > 6.2 && t < 8.6 {
+                // Dragged off the right edge of the screen: it must let go and stay on screen.
+                f.origin.x += 700 * (t - 6.2)
             }
             frame = f
         } else if t >= 11 && t < 13.9 {
@@ -200,7 +203,15 @@ final class SelfTest {
         }
     }
 
+    private var offScreenFrames = 0
+    private var maxOffScreen = 0.0
+
     func recordFrame(dt: Double, activity: GeckoSimulation.Activity, state: BehaviourState) {
+        if !simulation.isArriving,
+           let push = simulation.world.pushInside(simulation.spine.points + simulation.gait.legs.map(\.foot), radius: 0) {
+            offScreenFrames += 1
+            maxOffScreen = max(maxOffScreen, push.length)
+        }
         dts.append(dt)
         if activity == .calm { calmFrames += 1 }
         if activity == .gentle { gentleFrames += 1 }
@@ -249,6 +260,7 @@ final class SelfTest {
         lines.append("surface (frames): " + surfaceFrames.map { "\($0.key) \($0.value)" }.sorted().joined(separator: ", ")
                      + ", partly behind windows: \(hiddenFrames)")
         lines.append(String(format: "head travelled: %.0f pt  largest single-frame move: %.1f pt", distance, maxStep))
+        lines.append(String(format: "off screen (not walking in): %d frames, at most %.1f pt", offScreenFrames, maxOffScreen))
 
         for w in overlay.windowList {
             lines.append("window #\(w.windowNumber): visible=\(w.isVisible) ignoresMouseEvents=\(w.ignoresMouseEvents) "

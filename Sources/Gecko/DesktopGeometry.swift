@@ -7,8 +7,9 @@ struct DesktopScreen {
     let id: CGDirectDisplayID
     /// Full display frame.
     let frame: Rect
-    /// Where the gecko may walk: the display minus the menu bar strip
-    /// (the overlay level sits below the menu bar, so it would be hidden there).
+    /// Where the gecko may walk: the display's visible frame (no menu bar, no
+    /// notch strip, no Dock: the overlay is below all three, so it would be
+    /// hidden there), also kept inside the safe area. See `World.usableArea`.
     let walkable: Rect
     let screen: NSScreen
 }
@@ -28,8 +29,9 @@ enum DesktopGeometry {
         NSScreen.screens.compactMap { s in
             guard let num = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
             let frame = Rect(s.frame)
-            let top = s.visibleFrame.maxY  // excludes the menu bar
-            let walk = Rect(x: frame.minX, y: frame.minY, width: frame.width, height: Double(top) - frame.minY)
+            let i = s.safeAreaInsets
+            let walk = World.usableArea(frame: frame, visible: Rect(s.visibleFrame),
+                                        safeInsets: (Double(i.top), Double(i.left), Double(i.bottom), Double(i.right)))
             return DesktopScreen(id: CGDirectDisplayID(num.uint32Value), frame: frame, walkable: walk, screen: s)
         }
     }

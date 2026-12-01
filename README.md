@@ -76,9 +76,21 @@ Tuning constants worth playing with: `CursorAttention.Tuning` (awareness radius 
 - **Uncovered:** when a window that hid a resting gecko moves away, it glances around (a sleeping one wakes up).
 - **Accessibility (optional):** "Enable Live Window Tracking…" in the menu asks for the permission (never at launch). With it, the frontmost app's window moved / resized / focus / created / minimised notifications trigger an immediate scan. Everything works without it. `scripts/make-app.sh` signs with your "Apple Development" identity when there is one, because macOS forgets the grant after every rebuild of an ad-hoc signed app.
 - **Settings:** "Interact with Windows" in the menu (`windowAware`, default on). Off: the gecko is drawn over everything, as in Phase 3.
-- **Self-test:** `--synthetic-windows` opens a test window of our own (the tracker treats it as an app window) that opens under the gecko, is dragged in a loop with the gecko riding, closes under it and reopens over it; the report gives the riding offset error and how often the overlay sat at the right place in the real window stack.
+- **Self-test:** `--synthetic-windows` opens a test window of our own (the tracker treats it as an app window) that opens under the gecko, is dragged in a loop with the gecko riding, then dragged off the right edge of the screen, closes under it and reopens over it; the report gives the riding offset error, how often the overlay sat at the right place in the real window stack, and how much of the gecko was ever off screen.
+- **Staying on screen:** see "Staying on screen" below.
 
 Tuning constants worth playing with: the scan rates in `WindowTracker` (0.25 s idle, 1/30 s after a change); in `BehaviourMachine`: shake-off speed (22 lengths/s, three fast samples, 45% chance), edge-spot share (35%), hide timing; in `GeckoSimulation.checkCover`: 2 s before sneaking out, 4 s before hopping on top.
+
+## Staying on screen
+
+The whole gecko (snout to tail tip, and its feet) always stays on the visible part of a display. The only exception is walking in on a new desktop, when its body starts beyond the edge.
+
+- **Usable area, on any Mac:** each display's `NSScreen.visibleFrame`, which leaves out the menu bar (taller on displays with a camera notch) and the Dock wherever it is (left, bottom, right; an auto-hiding Dock takes no room), also kept inside `safeAreaInsets` (`World.usableArea`). Nothing about sizes, scale or notches is hard-coded. Several displays form one desktop: the gecko can cross a shared edge, but never into the dead zone beside a smaller display (`World.containsDisc` looks at the union of displays).
+- **Every frame, after all behaviour** (wandering, cursor play, riding, hiding), anything off screen is eased back in (`World.pushInside` → `GeckoSimulation.keepOnScreen`): gently for a tail swinging out at an edge, quicker the further out.
+- **Riding:** when a carry would take the body (further) off screen, the gecko lets go and stays at the edge while the window slides away.
+- **Walking in** on a new desktop can't be interrupted by the pointer or windows until the body is in (5 s at most).
+- **Unsticking:** no progress toward its goal for 3.5 s, or a goal that is off screen, and it gives up and rests, then picks something new.
+- **Display changes** (resolution, Dock moved, display unplugged) update the usable areas and the gecko is brought back on screen.
 
 ## How the overlay works (and why)
 

@@ -149,6 +149,8 @@ public struct BehaviourMachine: Sendable {
     /// Going behind windows on purpose (hiding, sneaking out from under one)
     /// instead of climbing onto them.
     public private(set) var isSneaking = false
+    /// Walking in on a new desktop: nothing distracts it until it's in.
+    public private(set) var holdCourse = false
     /// True while the curious gecko is approaching its spot (it moves then).
     public var isMoving: Bool { target != nil }
 
@@ -345,6 +347,7 @@ public struct BehaviourMachine: Sendable {
         }
         let event = attention.update(dt: dt, cursor: c.cursor, observer: c.position, size: c.length,
                                      sensitivity: sensitivity, rng: &rng)
+        if holdCourse { return false }  // walking in on a new desktop: no distractions
         switch event {
         case .startled(let from) where state != .fall:
             startleFrom = from
@@ -570,6 +573,7 @@ public struct BehaviourMachine: Sendable {
     /// The window under the gecko moved by `speed` (points/s) in `direction`.
     /// Returns true when it lets go (shaken off a fast-moving window).
     public mutating func carried(speed: Double, direction: Vec2, context c: Context, rng: inout SeededRandom) -> Bool {
+        guard !holdCourse else { return false }
         let s = speed / c.length
         guard s > 1.5, state != .fall else { return false }
         if state == .sleep && s < 8 { return false }  // sleeps through a gentle drag
@@ -594,6 +598,7 @@ public struct BehaviourMachine: Sendable {
 
     /// The window under the gecko disappeared: a short drop onto what's behind.
     public mutating func dropped(context c: Context, rng: inout SeededRandom) {
+        guard !holdCourse else { return }
         guard state != .fall else { return }
         fallDistance = rng.range(0.25, 0.55) * c.length
         enterFall(c, &rng)
@@ -601,6 +606,7 @@ public struct BehaviourMachine: Sendable {
 
     /// Covered by a window it didn't choose to go under: sneak out to `point`.
     public mutating func emerge(to point: Vec2, context c: Context, rng: inout SeededRandom) {
+        guard !holdCourse else { return }
         enter(.walk, c, &rng)
         target = point
         cruiseSpeed = rng.range(1.2, 1.6) * c.length * c.speedMultiplier
@@ -610,14 +616,19 @@ public struct BehaviourMachine: Sendable {
     /// Arriving on a new desktop: walk in from the screen edge to `point`.
     public mutating func walkIn(to point: Vec2, context c: Context, rng: inout SeededRandom) {
         enter(.walk, c, &rng)
+        holdCourse = true
         target = point
         pendingFace = nil
         cruiseSpeed = rng.range(1.1, 1.4) * c.length * c.speedMultiplier
     }
 
+    /// Walked in (or gave up): the pointer and windows may distract it again.
+    public mutating func arrived() { holdCourse = false }
+
     /// The window that hid it went away: a resting gecko glances around
     /// (a sleeping one wakes up).
     public mutating func uncovered(context c: Context, rng: inout SeededRandom) {
+        guard !holdCourse else { return }
         switch state {
         case .sleep: enter(.waking, c, &rng)
         case .idle, .grip, .look:
