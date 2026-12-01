@@ -32,8 +32,10 @@ public final class SpiderPet: Pet {
         public var travelSpeed = 2.2
         public var laySpeed = 1.3
         public var retreatSpeed = 3.4
-        /// Web size: hub to open edge, in body lengths.
-        public var webRadius = 4.2
+        /// Web size: corner to the frame thread, in body lengths.
+        public var webRadius = 4.8
+        /// The hub's distance from each wall, in body lengths.
+        public var hubInset = 1.3
         /// The pointer this close to the waiting spider (body lengths) for
         /// `threatDwell` seconds makes it raise its front legs.
         public var threatRadius = 1.5
@@ -72,13 +74,26 @@ public final class SpiderPet: Pet {
 
     // Body and movement.
     public private(set) var position: Vec2
-    public private(set) var heading = -Double.pi / 2
-    private var angularVelocity = 0.0
-    public private(set) var speed = 0.0
+    /// Heading and speed come from the gecko's `Locomotion` (eased
+    /// acceleration and braking, a critically damped turn), steered toward a
+    /// point a little ahead along the path, so corners between strands are
+    /// rounded off instead of taken with a stop and a snap.
+    private var loco: Locomotion
+    public private(set) var heading: Double {
+        get { loco.heading }
+        set { loco.heading = newValue }
+    }
+    public var speed: Double { loco.speed }
+    private var angularVelocity: Double { loco.angularVelocity }
+    /// The abdomen trails the body's turns a little.
+    private var abdomenHeading = -Double.pi / 2
     private var walkVelocity = Vec2.zero
+    /// Seconds with nothing moving but breathing and blinking.
+    private var calmTime = 0.0
+
     public private(set) var gait: SpiderGait
     private struct Spot { var from: Int; var to: Int; var t: Double; var laying: Int? }
-    private enum Step { case walk(Int), lay(Int), toNode(Int), pause(Double) }
+    private enum Step { case walk(Int), lay(Int), toNode(Int), toPoint(Vec2), pause(Double) }
     private var spot: Spot?
     private var plan: [Step] = []
     private var cruise = 2.2
@@ -87,6 +102,7 @@ public final class SpiderPet: Pet {
 
     // Animation.
     private var legExtend = 1.0
+    private var legExtendTarget = 1.0
     private var legRaise = 0.0
     private var breathPhase = 0.0
     private var blinkTimer = 3.0
@@ -96,6 +112,7 @@ public final class SpiderPet: Pet {
     private var gaze = Vec2.zero
     private var openness = 1.0
     private var dangle: (top: Vec2, thread: Bool)?
+    private var climbFrom = Vec2.zero
 
     // Behaviour bookkeeping.
     private var stateTime = 0.0
@@ -126,9 +143,11 @@ public final class SpiderPet: Pet {
         self.buildSpeed = buildSpeed
         rng = SeededRandom(seed: seed)
         position = start ?? self.displays[0].center
+        loco = Locomotion(position: start ?? self.displays[0].center, heading: -.pi / 2)
         gait = SpiderGait(feet: Array(repeating: start ?? .zero, count: 8))
         gait = SpiderGait(feet: idealFeet())
         entries[.walkToCorner] = 1
+        blinkTimer = rng.range(1.5, 5)
         pose = makePose()
     }
 
@@ -161,34 +180,85 @@ public final class SpiderPet: Pet {
         }
     }
 
-    /// A homebody: it stays on its own desktop with its web.
-    public func desktopSwitched(to area: Rect, fromRight: Bool) -> Bool { false }
-
-    public var activity: PetActivity {
+    /// It follows you to the new desktop, like the gecko: the old web stays
+    /// behind (its window slides away with the old desktop), the spider walks
+    /// in from the side the old desktop left by, picks a corner and builds anew.
+    public func desktopSwitched(to area: Rect, fromRight preferRight: Bool) -> Bool {
         let L = bodyLength
-        // 60 fps for quick moves, a wobbling or falling web, dangling and the
-        // threat display; 30 fps for the slow, steady walk of laying silk.
-        let webMoving = (web.map { !$0.isAsleep && !$0.held && $0.lastMaxMove > 0.05 } ?? false) || !oldWebs.isEmpty
-        if speed > 1.6 * L || dangle != nil || webMoving || abs(angularVelocity) > 2 || (state == .threat && phase == 0) {
-            return .active
-        }
-        if speed > 0.02 * L || gait.legs.contains(where: { !$0.isPlanted }) || abs(angularVelocity) > 0.02
-            || !plan.isEmpty || state == .threat || blinkProgress != nil || legRaise > 0.01 {
-            return .gentle
-        }
-        return .calm
+        web = nil
+        oldWebs = []
+        site = nil
+        spot = nil
+        dangle = nil
+        relocateAfterSulk = false
+        destructions = []
+        let y = GMath.clamp(position.y, area.minY + 1.2 * L, max(area.minY + 1.2 * L, area.maxY - 1.2 * L))
+        let world = World(areas: displays)
+        func blocked(_ right: Bool) -> Bool { world.contains(Vec2(right ? area.maxX + 0.6 * L : area.minX - 0.6 * L, y)) }
+        let fromRight = blocked(preferRight) && !blocked(!preferRight) ? !preferRight : preferRight
+        let x = fromRight ? area.maxX + 0.3 * L : area.minX - 0.3 * L
+        position = Vec2(x, y)
+        loco = Locomotion(position: position, heading: fromRight ? .pi : 0)
+        abdomenHeading = heading
+        gait = SpiderGait(feet: idealFeet())
+        enter(.walkToCorner)
+        plan = [.toPoint(Vec2(x + (fromRight ? -2 : 2) * L, y))]
+        pose = makePose()
+        return true
+    }
+
+    /// Same pacing as the gecko: 60 fps whenever anything moves (walking,
+    /// laying silk, a stepping or twitching leg, a turn, a wobbling web);
+    /// 20 fps once only breathing and blinking are left for 2 s.
+    public var activity: PetActivity {
+        calmTime > 2 ? .calm : .active
+    }
+
+    private var isStill: Bool {
+        let L = bodyLength
+        let webMoving = (web.map { !$0.isAsleep && !$0.held } ?? false) || !oldWebs.isEmpty
+        return plan.isEmpty && dangle == nil && !webMoving && speed < 0.01 * L && abs(angularVelocity) < 0.05
+            && gait.legs.allSatisfy(\.isPlanted) && abs(legRaise) < 0.01 && abs(legExtend - legExtendTarget) < 0.01
+            && abs(GMath.wrapAngle(abdomenHeading - heading)) < 0.01 && settleTimer <= 0
     }
 
     public var layers: [PetLayer] {
         let pose = pose!, painter = painter
         var out = [PetLayer(id: "spider", kind: .moving, bounds: pose.bounds, drawLayer: spiderLayer, version: frame,
                             paint: { painter.paint(pose, on: $0) })]
-        for (w, id) in [(web, webID)] + oldWebs.map({ ($0.web as WebSimulation?, $0.id) }) {
-            guard let w, let b = w.bounds else { continue }
+        if let w = web {
+            // The silk being laid gets a small layer of its own, between the
+            // spider and the web, so the web's (bigger) window isn't redrawn
+            // every frame while the spider walks.
+            if let t = layingThread, let tb = Rect.bounding([t.0, t.1]) {
+                let L = bodyLength
+                out.append(PetLayer(id: "silk", kind: .moving, bounds: tb.insetBy(-3), drawLayer: drawLayer(for: w.base), version: frame,
+                                    paint: { WebPainter.thread(t.0, t.1, length: L, on: $0) }))
+            }
+            if let b = w.bounds {
+                out.append(PetLayer(id: webID, kind: .fixed, bounds: b, drawLayer: drawLayer(for: w.base), version: w.version,
+                                    paint: { WebPainter.paint(w, on: $0) }))
+            }
+        }
+        for (w, id) in oldWebs {
+            guard let b = w.bounds else { continue }
             out.append(PetLayer(id: id, kind: .fixed, bounds: b, drawLayer: drawLayer(for: w.base), version: w.version,
                                 paint: { WebPainter.paint(w, on: $0) }))
         }
         return out
+    }
+
+    /// Paying out silk for a new strand right now.
+    public var isLayingSilk: Bool { spot?.laying != nil }
+
+    /// From the strand's start to the spinnerets while laying silk.
+    private var layingThread: (Vec2, Vec2)? {
+        guard let s = spot, s.laying != nil, let web else { return nil }
+        return (web.position(s.from), spinnerets)
+    }
+
+    private var spinnerets: Vec2 {
+        position + Vec2.fromAngle(abdomenHeading) * ((SpiderPlan.abdomenCenter - SpiderPlan.abdomenRx * 0.92) * bodyLength)
     }
 
     /// The window the web hangs in (the window tracker re-reads it every frame while it moves).
@@ -232,6 +302,7 @@ public final class SpiderPet: Pet {
         defer {
             pose = makePose()
             frame &+= 1
+            calmTime = isStill ? calmTime + dt : 0
         }
         guard !isPaused, dt > 0 else { return }
         time += dt
@@ -303,7 +374,7 @@ public final class SpiderPet: Pet {
         senseCursor(dt)
         switch state {
         case .walkToCorner, .relocate:
-            if web == nil { pickSite() }
+            if web == nil, plan.isEmpty { pickSite() }
             if plan.isEmpty, web != nil {
                 enter(.building)
                 buildStarted = time
@@ -342,7 +413,7 @@ public final class SpiderPet: Pet {
 
     private func makeWeb(at s: WebSite) {
         let R = tuning.webRadius * bodyLength
-        let layout = WebLayout.corner(inward: s.base.inward, radius: R, rng: &rng)
+        let layout = WebLayout.corner(inward: s.base.inward, radius: R, hubInset: tuning.hubInset * bodyLength, rng: &rng)
         site = s
         webSerial += 1
         webID = "web-\(webSerial)"
@@ -359,8 +430,9 @@ public final class SpiderPet: Pet {
         if let s = web.toDo.first {
             let st = web.strands[s]
             let here = currentNode()
-            if here == st.a || here == st.b {
+            if let here, here == st.a || here == st.b {
                 plan = [.lay(s)]
+                appendChain(after: s, from: here)
                 return
             }
             var target = st.a
@@ -371,6 +443,7 @@ public final class SpiderPet: Pet {
                 if db < da { target = st.b }
             }
             plan = travel(to: target) + [.lay(s)]
+            appendChain(after: s, from: target)
             // A short breather before each new spoke.
             if st.kind == .radial, target == web.hub, state == .building {
                 plan.insert(.pause(rng.range(0.2, 0.6) / buildSpeed), at: 0)
@@ -387,6 +460,23 @@ public final class SpiderPet: Pet {
             nextMaintenance = time + rng.range(20, 45)
         } else {
             plan = travel(to: web.hub)
+        }
+    }
+
+    /// Queues the strands that continue on from strand `s` (the rest of a
+    /// spoke, an arc, the frame), so the spider lays them in one smooth walk
+    /// instead of stopping at every junction.
+    private func appendChain(after s: Int, from start: Int) {
+        guard let web else { return }
+        let todo = web.toDo
+        guard var i = todo.firstIndex(of: s) else { return }
+        var end = web.other(s, from: start)
+        while i + 1 < todo.count, plan.count < 14 {
+            let next = todo[i + 1], st = web.strands[next]
+            guard st.a == end || st.b == end else { break }
+            plan.append(.lay(next))
+            end = web.other(next, from: end)
+            i += 1
         }
     }
 
@@ -473,7 +563,7 @@ public final class SpiderPet: Pet {
             spot = nil
             plan = []
             dangle = (position, !relocateAfterSulk)
-            setPhase(1, length: relocateAfterSulk ? 0.6 : 0.9)
+            setPhase(1, length: relocateAfterSulk ? 0.8 : 1.3)
         case 1:  // drop on a dragline (or just fall, if its window went away)
             guard let d = dangle else { return }
             let bottom = (displays.first { $0.contains(d.top) }?.minY ?? -1e9) + 0.8 * L
@@ -491,12 +581,13 @@ public final class SpiderPet: Pet {
                 relocateAfterSulk = false
                 startRelocate()
             } else {
+                climbFrom = position
                 setPhase(3, length: 1.2)
             }
         case 3:  // climb back up
             guard let d = dangle else { return }
-            let y0 = position.y
-            position = Vec2(GMath.lerp(position.x, d.top.x, 0.1), GMath.lerp(y0, d.top.y, min(1, phaseTime / phaseLength)))
+            let u = GMath.easeInOut(min(1, phaseTime / phaseLength))
+            position = Vec2.lerp(climbFrom, d.top, u)
             if phaseTime > phaseLength { setPhase(4) }
         default:  // back to work
             dangle = nil
@@ -583,6 +674,61 @@ public final class SpiderPet: Pet {
         return Vec2.lerp(web.position(s.from), web.position(s.to), s.t)
     }
 
+    /// Where the spider faces when it has nowhere to go: a disturbance it
+    /// is watching, or (in the hub) out over its web.
+    private var restHeading: Double? {
+        if faceTime > 0, let f = faceTarget, f.distance(to: position) > 1 { return (f - position).angle }
+        if dangle != nil { return -.pi / 2 }
+        if state == .waiting, let site { return site.base.inward.angle }
+        return nil
+    }
+
+    /// The points ahead along the plan, up to the next pause or the end.
+    private func upcoming() -> [Vec2] {
+        guard let web else {
+            if case .toPoint(let p)? = plan.first { return [p] }
+            return []
+        }
+        var pts: [Vec2] = []
+        if let s = spot, s.from != s.to { pts.append(web.position(s.to)) }
+        var node = spot.map { $0.from == $0.to ? $0.from : $0.to }
+        for (i, step) in plan.enumerated() {
+            switch step {
+            case .walk(let n):
+                if i == 0, let s = spot, s.from != s.to, s.to == n { continue }
+                pts.append(web.position(n)); node = n
+            case .lay(let st):
+                if i == 0, let s = spot, s.laying == st { continue }
+                guard let here = node, web.strands[st].a == here || web.strands[st].b == here else { return pts }
+                let n = web.other(st, from: here)
+                pts.append(web.position(n)); node = n
+            case .toNode(let n):
+                if pts.isEmpty { pts.append(web.position(n)) }
+                return pts
+            case .toPoint(let p):
+                if pts.isEmpty { pts.append(p) }
+                return pts
+            case .pause:
+                return pts
+            }
+            if pts.count > 6 { break }
+        }
+        return pts
+    }
+
+    /// A point `distance` ahead along the polyline from the current position.
+    private func carrot(_ pts: [Vec2], distance: Double) -> Vec2? {
+        guard !pts.isEmpty else { return nil }
+        var from = position, left = distance
+        for p in pts {
+            let d = from.distance(to: p)
+            if d >= left { return Vec2.lerp(from, p, left / max(d, 1e-9)) }
+            left -= d
+            from = p
+        }
+        return pts.last
+    }
+
     private func move(_ h: Double) {
         let L = bodyLength
         // Carried by the web (it wobbles, or its window moves).
@@ -595,111 +741,138 @@ public final class SpiderPet: Pet {
             }
         }
         let carried = position
-        defer { walkVelocity = (position - carried) / h }
+        defer {
+            walkVelocity = (position - carried) / h
+            loco.position = position
+        }
+        loco.position = position
         if dangle != nil {
-            speed = 0
-            turn(toward: -.pi / 2, h)
+            loco.update(dt: h, target: nil, cruiseSpeed: 0, length: L, face: -.pi / 2, waveGain: 0)
             return
         }
-        guard let step = plan.first else {
-            speed = max(0, speed - 14 * L * h)
-            let idle = faceTime > 0 ? faceTarget.map { ($0 - position).angle } : (state == .waiting ? -.pi / 2 : nil)
-            if let a = idle { turn(toward: a, h) } else { angularVelocity *= max(0, 1 - 10 * h) }
+        // Steering: the gecko's locomotion, aimed at a point ahead on the path.
+        let ahead = upcoming()
+        let cruiseNow: Double
+        switch plan.first {
+        case .lay?: cruiseNow = tuning.laySpeed * buildSpeed
+        case .toNode?, .toPoint?: cruiseNow = state == .walkToCorner || state == .relocate ? tuning.walkSpeed : cruise
+        default: cruiseNow = cruise
+        }
+        // Steer at the carrot, but brake for the real end of the path: the
+        // target handed to locomotion lies in the carrot's direction, as far
+        // away as the path still goes.
+        var target: Vec2?
+        if let c = carrot(ahead, distance: 0.45 * L) {
+            var remaining = 0.0, from = position
+            for p in ahead { remaining += from.distance(to: p); from = p }
+            let d = c - position
+            target = d.length > 1e-6 ? position + d.normalized() * remaining : c
+        }
+        loco.update(dt: h, target: target, cruiseSpeed: cruiseNow * speedMultiplier * L, length: L,
+                    face: target == nil ? restHeading : nil, waveGain: 0, maxTurnRate: 2.5)
+        guard target != nil else {
+            if case .pause(let d)? = plan.first {
+                if d - h <= 0 { plan.removeFirst() } else { plan[0] = .pause(d - h) }
+            }
             return
         }
-        let mult = speedMultiplier
-        switch step {
-        case .pause(let d):
-            speed = max(0, speed - 14 * L * h)
-            angularVelocity *= max(0, 1 - 10 * h)
-            if d - h <= 0 { plan.removeFirst() } else { plan[0] = .pause(d - h) }
-        case .walk(let n):
-            guard web != nil else { plan.removeAll(); return }
-            guard var s = spot else { plan[0] = .toNode(n); return }
-            if s.from == s.to {
-                if s.from == n { plan.removeFirst(); return }
-                s = Spot(from: s.from, to: n, t: 0, laying: nil)
-            } else if s.to != n {
-                plan[0] = .walk(s.to)
-                plan.insert(.walk(n), at: 1)
-                return
-            }
-            spot = s
-            if advance(h, cruise: cruise * mult) {
-                spot = Spot(from: n, to: n, t: 0, laying: nil)
-                plan.removeFirst()
-            }
-        case .lay(let st):
-            guard let web else { plan.removeAll(); return }
-            if spot?.laying != st {
-                guard let here = currentNode(), web.strands[st].a == here || web.strands[st].b == here else {
-                    plan.removeFirst()
-                    return
+        // Move along the path by the distance locomotion allows this step,
+        // straight through nodes without stopping.
+        var budget = loco.speed * h
+        // Arrival at the very end: locomotion stops just short of it.
+        if ahead.count == 1, position.distance(to: ahead[0]) < 0.08 * L {
+            budget = max(budget, min(position.distance(to: ahead[0]), 0.8 * L * h))
+        }
+        // The first pass runs even with no distance to spend, so a step that
+        // is already complete (standing at its end) finishes.
+        var guardCount = 0
+        while let step = plan.first, guardCount < 12, guardCount == 0 || budget > 1e-9 {
+            guardCount += 1
+            switch step {
+            case .pause:
+                budget = 0
+            case .walk(let n):
+                guard let web else { plan.removeAll(); return }
+                guard var s = spot else { plan[0] = .toNode(n); continue }
+                if s.from == s.to {
+                    if s.from == n { plan.removeFirst(); continue }
+                    s = Spot(from: s.from, to: n, t: 0, laying: nil)
+                } else if s.to != n {
+                    plan[0] = .walk(s.to)
+                    plan.insert(.walk(n), at: 1)
+                    continue
                 }
-                spot = Spot(from: here, to: web.other(st, from: here), t: 0, laying: st)
-            }
-            if advance(h, cruise: tuning.laySpeed * buildSpeed * mult) {
-                let to = spot!.to
-                web.lay(st)
-                spot = Spot(from: to, to: to, t: 0, laying: nil)
-                plan.removeFirst()
-            }
-        case .toNode(let n):
-            guard let web else { plan.removeAll(); return }
-            spot = nil
-            let speedHere = state == .walkToCorner || state == .relocate ? tuning.walkSpeed : cruise
-            if moveFree(toward: web.position(n), cruise: speedHere * mult, h) {
-                spot = Spot(from: n, to: n, t: 0, laying: nil)
-                plan.removeFirst()
+                spot = s
+                if alongEdge(&budget) {
+                    spot = Spot(from: n, to: n, t: 0, laying: nil)
+                    plan.removeFirst()
+                }
+                _ = web
+            case .lay(let st):
+                guard let web else { plan.removeAll(); return }
+                if spot?.laying != st {
+                    guard let here = currentNode(), web.strands[st].a == here || web.strands[st].b == here else {
+                        plan.removeFirst()
+                        continue
+                    }
+                    spot = Spot(from: here, to: web.other(st, from: here), t: 0, laying: st)
+                }
+                if alongEdge(&budget) {
+                    let to = spot!.to
+                    web.lay(st)
+                    spot = Spot(from: to, to: to, t: 0, laying: nil)
+                    plan.removeFirst()
+                    // A new strand can change the speed (laying vs walking): re-steer next step.
+                    budget = 0
+                }
+            case .toNode(let n):
+                guard let web else { plan.removeAll(); return }
+                spot = nil
+                if straight(toward: web.position(n), &budget) {
+                    spot = Spot(from: n, to: n, t: 0, laying: nil)
+                    plan.removeFirst()
+                }
+            case .toPoint(let p):
+                spot = nil
+                if straight(toward: p, &budget) { plan.removeFirst() }
             }
         }
     }
 
-    /// Moves along the current strand. Returns true on arrival.
-    private func advance(_ h: Double, cruise: Double) -> Bool {
+    /// Moves along the current strand, using up `budget`. True on arrival.
+    private func alongEdge(_ budget: inout Double) -> Bool {
         guard var s = spot else { return true }
         let a = spotPointEnd(s.from), b = spotPointEnd(s.to)
-        let dir = b - a
-        let len = max(dir.length, 0.5)
-        let alignment = turn(toward: dir.angle, h)
-        let target = cruise * bodyLength * alignment
-        speed = GMath.clamp(target, speed - 14 * bodyLength * h, speed + 10 * bodyLength * h)
-        s.t += speed * h / len
-        let arrived = s.t >= 1
-        s.t = min(s.t, 1)
+        let len = max(a.distance(to: b), 0.01)
+        let left = (1 - s.t) * len
+        if budget >= left - 1e-4 {
+            budget -= left
+            s.t = 1
+            spot = s
+            position = b
+            return true
+        }
+        s.t += budget / len
+        budget = 0
         spot = s
         position = Vec2.lerp(a, b, s.t)
-        return arrived
+        return false
     }
 
     private func spotPointEnd(_ i: Int) -> Vec2 { web?.position(i) ?? position }
 
-    /// Walks straight toward `target` (off the web). Returns true on arrival.
-    private func moveFree(toward target: Vec2, cruise: Double, _ h: Double) -> Bool {
+    /// Walks straight toward `target` (off the web), using up `budget`. True on arrival.
+    private func straight(toward target: Vec2, _ budget: inout Double) -> Bool {
         let d = target - position
         let dist = d.length
-        if dist < 0.5 { position = target; return true }
-        let alignment = turn(toward: d.angle, h)
-        let L = bodyLength
-        let arrival = GMath.clamp(dist / (0.5 * L), 0.25, 1)
-        let goal = cruise * L * alignment * arrival
-        speed = GMath.clamp(goal, speed - 14 * L * h, speed + 10 * L * h)
-        let stepLen = min(speed * h, dist)
-        position += d / dist * stepLen
-        return stepLen >= dist - 1e-9
-    }
-
-    /// Turns toward `angle` (a critically damped spring). Returns how well it
-    /// is aligned (0…1): spiders pivot on the spot before they set off.
-    @discardableResult
-    private func turn(toward angle: Double, _ h: Double) -> Double {
-        let err = GMath.wrapAngle(angle - heading)
-        let w = 13.0
-        angularVelocity += (w * w * err - 2 * w * angularVelocity) * h
-        angularVelocity = GMath.clamp(angularVelocity, -9, 9)
-        heading = GMath.wrapAngle(heading + angularVelocity * h)
-        let c = cos(GMath.wrapAngle(angle - heading))
-        return GMath.clamp((c - 0.3) / 0.7, 0, 1)
+        if dist <= budget || dist < 0.05 {
+            budget -= min(budget, dist)
+            position = target
+            return true
+        }
+        position += d / dist * budget
+        budget = 0
+        return false
     }
 
     // MARK: Animation
@@ -707,8 +880,10 @@ public final class SpiderPet: Pet {
     private func animate(_ dt: Double) {
         let L = bodyLength
         let resting = (state == .waiting || (state == .threat && phase == 2)) && plan.isEmpty && speed < 0.05 * L
-        let extend = dangle != nil ? 0.62 : (resting ? 0.8 : 1.0)
-        legExtend = GMath.damp(legExtend, extend, rate: 4, dt: dt)
+        legExtendTarget = dangle != nil ? 0.62 : (resting ? 0.8 : 1.0)
+        legExtend = GMath.damp(legExtend, legExtendTarget, rate: 4, dt: dt)
+        // The abdomen follows the body's turns with a little lag.
+        abdomenHeading = GMath.wrapAngle(abdomenHeading + GMath.wrapAngle(heading - abdomenHeading) * (1 - exp(-9 * dt)))
         legRaise = GMath.damp(legRaise, state == .threat && phase == 0 ? 1 : 0, rate: 9, dt: dt)
         breathPhase += dt * 2 * .pi * (resting ? 0.28 : 0.5)
 
@@ -737,7 +912,7 @@ public final class SpiderPet: Pet {
             if twitchTimer <= 0 {
                 let i = Int.random(in: 0..<8, using: &rng)
                 gait.twitch(i, offset: Vec2.fromAngle(rng.range(0, 2 * .pi)) * (0.09 * L))
-                twitchTimer = rng.range(2.5, 7)
+                twitchTimer = rng.range(7, 16)
                 settleTimer = rng.range(0.6, 1.4)
             }
         }
@@ -747,7 +922,7 @@ public final class SpiderPet: Pet {
         }
 
         if dangle != nil {
-            gait.hold(feet: idealFeet())
+            gait.hold(feet: idealFeet(), dt: dt)
         } else {
             gait.update(dt: dt, ideal: idealFeet(), velocity: walkVelocity, length: L,
                         attach: (0..<8).map(attachPoint), reach: (0..<8).map(legReach))
@@ -790,7 +965,7 @@ public final class SpiderPet: Pet {
     private func makePose() -> SpiderPose {
         let L = bodyLength, h = forward, c = cephCenter
         let breathe = 0.025 * sin(breathPhase)
-        let abdomen = position - h * ((-SpiderPlan.abdomenCenter + 0.012 * sin(breathPhase)) * L)
+        let abdomen = position + Vec2.fromAngle(abdomenHeading) * ((SpiderPlan.abdomenCenter - 0.012 * sin(breathPhase)) * L)
         let legs = gait.legs.map { leg -> SpiderPose.LegPose in
             let i = leg.index, k = leg.pair
             let a = attachPoint(i)
@@ -823,13 +998,11 @@ public final class SpiderPet: Pet {
             eyes.append(.init(center: c + h * (0.045 * L) + p * (side * 0.172 * L), radius: r,
                               pupilOffset: gaze * (r * 0.3), openness: open, pupilScale: 1))
         }
-        let spinnerets = abdomen - h * (SpiderPlan.abdomenRx * L * 0.92)
         var threads: [(Vec2, Vec2)] = []
-        if let s = spot, s.laying != nil, let web { threads.append((web.position(s.from), spinnerets)) }
         if let d = dangle, d.thread { threads.append((d.top, spinnerets)) }
         return SpiderPose(length: L, position: position, heading: h, cephCenter: c,
                           cephRadii: Vec2(SpiderPlan.cephRx * L, SpiderPlan.cephRy * L),
-                          abdomenCenter: abdomen,
+                          abdomenCenter: abdomen, abdomenAxis: Vec2.fromAngle(abdomenHeading),
                           abdomenRadii: Vec2(SpiderPlan.abdomenRx * L * (1 + breathe), SpiderPlan.abdomenRy * L * (1 + breathe)),
                           legs: legs, eyes: eyes, threads: threads)
     }
@@ -839,12 +1012,23 @@ public final class SpiderPet: Pet {
     private func drawLayer(for base: WebBase) -> DrawLayer {
         guard windowsOn, let scene else { return .top }
         switch base.kind {
-        case .screen:
-            return scene.windows.isEmpty ? .top : .desktop
+        case .screen(let c):
+            return desktopLayer(at: c + base.inward * (tuning.hubInset * bodyLength), scene)
         case .window(let id):
             guard let i = scene.index(of: id) else { return .desktop }
             return i == 0 ? .top : .above(id)
         }
+    }
+
+    /// The desktop, for a spider: a maximised or full-screen window (a
+    /// "wall") counts as the wall it lives on, so it is drawn on top of
+    /// that window; other windows in front still cover it.
+    private func desktopLayer(at p: Vec2, _ scene: DesktopScene) -> DrawLayer {
+        if let wall = scene.windows.first(where: { scene.walls.contains($0.id) && $0.frame.contains(p) }),
+           let i = scene.index(of: wall.id) {
+            return i == 0 ? .top : .above(wall.id)
+        }
+        return scene.windows.isEmpty ? .top : .desktop
     }
 
     private var spiderLayer: DrawLayer {
@@ -852,14 +1036,21 @@ public final class SpiderPet: Pet {
         if let site {
             if let id = site.base.windowID, spot == nil, dangle == nil,
                !(scene.window(id)?.frame.contains(position) ?? false) {
-                return scene.windows.isEmpty ? .top : .desktop
+                return desktopLayer(at: position, scene)
             }
             return drawLayer(for: site.base)
         }
-        return scene.windows.isEmpty ? .top : .desktop
+        return desktopLayer(at: position, scene)
     }
 
     // MARK: Tools
+
+    /// One line of internals, for debugging.
+    public var debugSummary: String {
+        let st = spot.map { "spot \($0.from)->\($0.to) t \(String(format: "%.2f", $0.t)) laying \(String(describing: $0.laying))" } ?? "free"
+        return "\(state.rawValue) phase \(phase) plan \(plan.count) first \(String(describing: plan.first)) \(st) "
+            + String(format: "pos (%.1f, %.1f) speed %.1f heading %.2f todo %d", position.x, position.y, speed, heading, web?.toDo.count ?? -1)
+    }
 
     /// Finishes the current web at once and sits in the hub (previews, tests).
     public func finishWebInstantly() {

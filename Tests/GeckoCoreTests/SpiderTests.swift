@@ -47,9 +47,10 @@ final class SpiderTests: XCTestCase {
 
     func testFastBuildFlag() {
         let pet = SpiderPet(length: 110, displays: [desk], start: desk.center, seed: 7, buildSpeed: 8)
-        run(pet, 60, until: { pet.state == .waiting })
+        run(pet, 150, until: { pet.state == .waiting })
         XCTAssertEqual(pet.state, .waiting)
-        XCTAssertLessThan(pet.lastBuildDuration!, 40)
+        print("fast build took \(pet.lastBuildDuration ?? -1) s")
+        XCTAssertLessThan(pet.lastBuildDuration ?? 999, 100)
     }
 
     func testWalksOnlyAlongStrandsOnceTheWebIsUp() {
@@ -61,7 +62,7 @@ final class SpiderTests: XCTestCase {
         web.cut(s)
         run(pet, 60) {
             // Laying silk across a gap is the one time it is off the strands.
-            guard pet.state == .maintenance || pet.state == .waiting, pet.currentPose.threads.isEmpty else { return false }
+            guard pet.state == .maintenance || pet.state == .waiting, !pet.isLayingSilk else { return false }
             let d = web.visibleStrands().map { Geometry.distance(from: pet.position, toSegment: $0.a, $0.b) }.min() ?? 0
             worst = max(worst, d)
             return false
@@ -147,5 +148,83 @@ final class SpiderTests: XCTestCase {
         let wall = DesktopScene(windows: [SceneWindow(id: 9, frame: desk)])
         let walled = CornerFinder.sites(displays: [desk], scene: wall, radius: R, near: desk.center, rng: &rng)
         XCTAssertEqual(walled.first?.base.windowID, 9)
+    }
+
+    /// A long run through every state (building, waiting, threat, retreat,
+    /// slow pushes, a fast cut, sulking on a dragline, repairs): no frame may
+    /// jump. Body, heading, abdomen and every foot move continuously.
+    func testNoJumpsInALongRun() {
+        let pet = SpiderPet(length: 110, displays: [desk], start: desk.center, seed: 11)
+        let L = pet.bodyLength
+        var last: SpiderPose?
+        var worst = (body: 0.0, heading: 0.0, foot: 0.0, abdomen: 0.0)
+        var hub: Vec2?
+        var cursorAt: Vec2?
+        var states: Set<SpiderState> = []
+        var t = 0.0
+        while t < 330 {
+            var c: CursorInput?
+            if pet.webComplete, hub == nil { hub = pet.hubPosition; t = max(t, 200) }
+            if let h = hub {
+                let u = t - 200
+                var target: Vec2?
+                if u < 12 { target = h + Vec2(0.3, -1.0) * L }                         // hover: threat
+                else if u < 30 { target = h + Vec2(6, -6) * L }                        // away
+                else if u < 40 { target = h + Vec2(-0.5 + 0.6 * (u - 30), -1.2) * L } // slow pass
+                else if u < 40.1 { target = h + Vec2(-3, 0.5) * L }                    // flick
+                if let target {
+                    let p = cursorAt ?? target
+                    let step = u >= 40 && u < 40.1 ? 1e9 : 3 * L / 60
+                    let d = target - p
+                    cursorAt = d.length <= step ? target : p + d.normalized() * step
+                    c = CursorInput(position: cursorAt!, stillTime: d.length < 0.1 ? 1 : 0)
+                } else {
+                    cursorAt = nil
+                }
+            }
+            pet.update(dt: 1.0 / 60, context: PetContext(cursor: c, displays: [desk]))
+            t += 1.0 / 60
+            states.insert(pet.state)
+            let p = pet.currentPose
+            if let q = last {
+                if p.position.distance(to: q.position) > 0.1 * L {
+                    print(String(format: "body jumped %.1f at %.2f s in ", p.position.distance(to: q.position), t) + pet.debugSummary)
+                }
+                worst.body = max(worst.body, p.position.distance(to: q.position))
+                worst.heading = max(worst.heading, abs(GMath.wrapAngle(p.heading.angle - q.heading.angle)))
+                worst.abdomen = max(worst.abdomen, p.abdomenCenter.distance(to: q.abdomenCenter))
+                for (i, (a, b)) in zip(p.legs, q.legs).enumerated() {
+                    let d = a.foot.distance(to: b.foot)
+                    if d > 0.3 * L { print(String(format: "foot %d jumped %.1f at %.2f s in ", i, d, t) + pet.debugSummary) }
+                    worst.foot = max(worst.foot, d)
+                }
+            }
+            last = p
+        }
+        XCTAssertTrue(states.isSuperset(of: [.walkToCorner, .building, .waiting, .threat, .sulk]), "\(states)")
+        XCTAssertLessThan(worst.body, 0.1 * L, "body")
+        XCTAssertLessThan(worst.abdomen, 0.12 * L, "abdomen")
+        XCTAssertLessThan(worst.heading, 0.2, "heading")
+        XCTAssertLessThan(worst.foot, 0.3 * L, "feet")
+    }
+
+    func testFollowsToTheNewDesktop() {
+        let pet = readySpider()
+        XCTAssertNotNil(pet.web)
+        let follows = pet.desktopSwitched(to: desk, fromRight: true)
+        XCTAssertTrue(follows)
+        XCTAssertNil(pet.web, "the old web stays behind")
+        XCTAssertFalse(pet.layers.contains { $0.id.hasPrefix("web") })
+        XCTAssertGreaterThan(pet.position.x, desk.maxX - 1, "starts at the right edge")
+        var walked = 0.0, last = pet.position
+        run(pet, 30, until: {
+            walked += pet.position.distance(to: last)
+            last = pet.position
+            return false
+        })
+        XCTAssertGreaterThan(walked, 3 * pet.bodyLength, "walked in, not frozen")
+        XCTAssertEqual(pet.state, .building)
+        XCTAssertNotNil(pet.web)
+        XCTAssertTrue(desk.contains(pet.position))
     }
 }

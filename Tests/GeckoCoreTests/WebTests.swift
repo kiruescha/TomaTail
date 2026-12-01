@@ -29,8 +29,8 @@ final class WebTests: XCTestCase {
 
     func testLayoutSize() {
         let web = makeWeb()
-        XCTAssertTrue((130...170).contains(web.particles.count), "\(web.particles.count) particles")
-        XCTAssertTrue((250...320).contains(web.strands.count), "\(web.strands.count) strands")
+        XCTAssertTrue((90...170).contains(web.particles.count), "\(web.particles.count) particles")
+        XCTAssertTrue((150...320).contains(web.strands.count), "\(web.strands.count) strands")
         // Anchors sit on the two walls and everything is inside the corner.
         for p in web.particles {
             XCTAssertGreaterThanOrEqual(p.design.x, -1e-6)

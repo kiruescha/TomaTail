@@ -230,7 +230,14 @@ final class SelfTest {
     private var offScreenFrames = 0
     private var maxOffScreen = 0.0
 
+    /// `--finished-web`: the spider starts with its web already built (to measure idle).
+    private var finishedWeb = CommandLine.arguments.contains("--finished-web")
+
     func recordFrame(dt: Double, activity: PetActivity, label: String) {
+        if finishedWeb, let spider, dts.count == 2 {
+            spider.finishWebInstantly()
+            finishedWeb = false
+        }
         let now = (wall: Date().timeIntervalSince(start), cpu: Self.cpuSeconds())
         byState.record(label, now: now)
         if let spider {

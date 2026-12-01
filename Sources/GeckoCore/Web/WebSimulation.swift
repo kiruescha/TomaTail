@@ -78,7 +78,7 @@ public final class WebSimulation {
         /// How hard a compressed strand pushes back (0: rope, 1: rod).
         public var compressionStiffness = 0.5
         /// Pointer speed that cuts strands, in body lengths of the spider per second.
-        public var cutSpeed = 10.0
+        public var cutSpeed = 16.0
         /// Slower pointers push particles within this radius (body lengths).
         public var pushRadius = 0.35
         /// Fraction of a base's movement applied to the whole web at once; the

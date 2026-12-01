@@ -124,10 +124,30 @@ func renderSpiderPreviews(to dir: URL) {
     }, dir.appendingPathComponent("build-light.png"))
     print("build stages: " + labels.suffix(tiles).joined(separator: " | "))
 
-    // 2. Finished web, light and dark.
+    // 2. Finished web on white, light grey, dark and a busy colourful background.
+    let finished = snapshot(builder.layers)
+    let bgs: [(String, RGBA)] = [("white", RGBA(1, 1, 1)), ("grey", RGBA(0.85, 0.85, 0.84)), ("dark", spDark), ("busy", RGBA(0.3, 0.5, 0.8))]
+    save(ImageExport.render(area: Rect(x: 0, y: 0, width: area.width * 4, height: area.height), scale: 1.5, background: nil) { canvas in
+        for (i, (name, bg)) in bgs.enumerated() {
+            let d = Vec2(Double(i) * area.width, 0)
+            var tile = GPath.polyline([d, d + Vec2(area.width, 0), d + Vec2(area.width, area.height), d + Vec2(0, area.height)])
+            tile.close()
+            canvas.fill(tile, color: bg)
+            if name == "busy" {
+                // Colourful blobs, like a photo wallpaper.
+                var rng = SeededRandom(seed: 3)
+                for _ in 0..<28 {
+                    let c = d + Vec2(rng.range(0, area.width), rng.range(0, area.height))
+                    canvas.fill(.circle(c, rng.range(15, 70)),
+                                color: RGBA(rng.range(0.2, 1), rng.range(0.2, 0.9), rng.range(0.1, 0.8)))
+                }
+            }
+            paintLayers(finished, on: canvas, shift: d - area.origin)
+        }
+    }, dir.appendingPathComponent("web-backgrounds.png"))
     for (name, bg) in [("web-light.png", spLight), ("web-dark.png", spDark)] {
-        save(ImageExport.render(area: area, scale: 2, background: bg) { paintLayers(builder.layers, on: $0) },
-              dir.appendingPathComponent(name))
+        save(ImageExport.render(area: area, scale: 2, background: bg) { paintLayers(finished, on: $0) },
+             dir.appendingPathComponent(name))
     }
 
     // 3. Torn: a fast flick through the finished web, then a second later.
@@ -161,8 +181,11 @@ func renderSpiderPreviews(to dir: URL) {
     let sitter = SpiderPet(length: L0, displays: [desk], start: desk.center, seed: 5)
     run(sitter, seconds: 0.1)
     sitter.finishWebInstantly()
-    run(sitter, seconds: 3)
+    run(sitter, seconds: 3.4)
     closeups.append((sitter.currentPose, "waiting"))
+    let wp = sitter.currentPose
+    save(ImageExport.render(area: wp.bounds, scale: 6, background: spLight) { SpiderPainter().paint(wp, on: $0) },
+         dir.appendingPathComponent("closeup-waiting.png"))
     let hubP = sitter.hubPosition!
     run(sitter, seconds: 1.0, cursor: { t in CursorInput(position: hubP + Vec2(0.4 * L, -1.0 * L) + Vec2(sin(t * 5), 0), stillTime: 0) })
     closeups.append((sitter.currentPose, sitter.state.rawValue))

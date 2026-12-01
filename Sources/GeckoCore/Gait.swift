@@ -79,23 +79,12 @@ public struct Gait: Sendable {
         }
 
         // Advance steps in progress. The landing spot tracks the moving body.
+        var swing = legs.map { GroupGait.Leg(group: $0.id.diagonalGroup, foot: $0.foot, stepStart: $0.stepStart, stepProgress: $0.stepProgress) }
+        GroupGait.advanceSteps(&swing, dt: dt, stepDuration: stepDuration, landing: { landing(self.legs[$0].id) },
+                               attach: legs.map { attach[$0.id] }, reach: Array(repeating: reach, count: legs.count))
         for i in legs.indices {
-            guard var p = legs[i].stepProgress else { continue }
-            p += dt / stepDuration
-            let target = landing(legs[i].id)
-            if p >= 1 {
-                legs[i].foot = target
-                legs[i].stepProgress = nil
-            } else {
-                var foot = Vec2.lerp(legs[i].stepStart, target, GMath.easeInOut(p))
-                // A foot in the air is carried by the leg: keep it within reach
-                // while the body moves on from where the step started.
-                if let a = attach[legs[i].id], foot.distance(to: a) > reach {
-                    foot = a + (foot - a).normalized() * reach
-                }
-                legs[i].foot = foot
-                legs[i].stepProgress = p
-            }
+            legs[i].foot = swing[i].foot
+            legs[i].stepProgress = swing[i].stepProgress
         }
 
         if mode == .crawl {
@@ -103,43 +92,14 @@ public struct Gait: Sendable {
             return
         }
 
-        let stepping = Set(legs.filter { !$0.isPlanted }.map { $0.id.diagonalGroup })
-        let trigger = (stillTime > 0.12 ? 0.018 : 0.075) * length
-        let maxStretch = 0.16 * length
-
-        // Pick the group that most needs to step, alternating when tied.
-        var need = [0.0, 0.0]
-        var forced = [false, false]
-        // Measured from the rest position, so the stance is centred on it:
-        // feet land ahead of it and lift once they have fallen behind it.
-        for leg in legs where leg.isPlanted {
-            let err = leg.foot.distance(to: ideal[leg.id]!)
-            need[leg.id.diagonalGroup] = max(need[leg.id.diagonalGroup], err)
-            let overReach = attach[leg.id].map { leg.foot.distance(to: $0) > reach } ?? false
-            if err > maxStretch || overReach { forced[leg.id.diagonalGroup] = true }
-        }
-        let preferred = 1 - lastGroup
-        for g in [preferred, 1 - preferred] {
-            let otherBusy = stepping.contains(1 - g)
-            guard !stepping.contains(g), need[g] > trigger, !otherBusy || forced[g] else { continue }
-            for i in legs.indices where legs[i].id.diagonalGroup == g && legs[i].isPlanted {
-                let err = legs[i].foot.distance(to: ideal[legs[i].id]!)
-                // In a stopped pose only feet that are noticeably off move.
-                if err > trigger * 0.35 || forced[g] {
-                    legs[i].stepStart = legs[i].foot
-                    legs[i].stepProgress = 0
-                }
-            }
-            lastGroup = g
-            break
-        }
-        // Rescue: a planted foot the body has swung out of reach (a quick turn
-        // on the spot) steps even while its diagonal partner is still in the air.
-        for i in legs.indices where legs[i].isPlanted {
-            if let a = attach[legs[i].id], legs[i].foot.distance(to: a) > reach {
-                legs[i].stepStart = legs[i].foot
-                legs[i].stepProgress = 0
-            }
+        // Trot: the diagonal pairs alternate (the general group stepper).
+        var group = legs.map { GroupGait.Leg(group: $0.id.diagonalGroup, foot: $0.foot, stepStart: $0.stepStart, stepProgress: $0.stepProgress) }
+        GroupGait.startSteps(&group, lastGroup: &lastGroup, ideal: legs.map { ideal[$0.id]! },
+                             attach: legs.map { attach[$0.id] }, reach: Array(repeating: reach, count: legs.count), length: length,
+                             still: stillTime > 0.12, tuning: .gecko)
+        for i in legs.indices {
+            legs[i].stepStart = group[i].stepStart
+            legs[i].stepProgress = group[i].stepProgress
         }
     }
 
@@ -215,5 +175,119 @@ public enum LimbIK {
         let k1 = root + dir.rotated(by: alpha) * a
         let k2 = root + dir.rotated(by: -alpha) * a
         return (k1 - root).dot(bendHint) >= (k2 - root).dot(bendHint) ? k1 : k2
+    }
+}
+
+/// The stepping rule shared by every gait whose legs move in groups (the
+/// gecko's trot: two diagonal pairs; the spider's alternating tetrapod: two
+/// groups of four). Feet are planted in world coordinates; a group lifts
+/// when its feet have fallen far enough behind their rest spots (or a leg
+/// is over-stretched), groups take turns, and each foot swings along the
+/// same eased path (`GMath.easeInOut`) to a landing spot a little ahead.
+public enum GroupGait {
+    public struct Leg: Sendable {
+        public var group: Int
+        public var foot: Vec2
+        public var stepStart: Vec2
+        public var stepProgress: Double?
+        public init(group: Int, foot: Vec2, stepStart: Vec2, stepProgress: Double?) {
+            self.group = group; self.foot = foot; self.stepStart = stepStart; self.stepProgress = stepProgress
+        }
+        public var isPlanted: Bool { stepProgress == nil }
+        public var lift: Double { stepProgress.map { sin(.pi * $0) } ?? 0 }
+    }
+
+    /// Distances are fractions of the body length.
+    public struct Tuning: Sendable {
+        /// Step error that lifts a group while moving, and while standing still.
+        public var trigger = 0.075
+        public var stillTrigger = 0.018
+        /// A planted foot this far off its spot forces its group to step.
+        public var maxStretch = 0.16
+        public static let gecko = Tuning()
+        public init(trigger: Double = 0.075, stillTrigger: Double = 0.018, maxStretch: Double = 0.16) {
+            self.trigger = trigger; self.stillTrigger = stillTrigger; self.maxStretch = maxStretch
+        }
+    }
+
+    /// Swing time for the gecko's trot (the spider uses the same rule). The
+    /// cap keeps the body from travelling more than `stride` while a foot is
+    /// in the air (the gecko: a tenth of its length; long-legged pets pass more).
+    public static func stepDuration(speed: Double, length: Double, stride: Double? = nil) -> Double {
+        let speedFactor = GMath.clamp(speed / (3.0 * length), 0, 1)
+        return max(0.04, min(GMath.lerp(0.20, 0.085, speedFactor), (stride ?? 0.1 * length) / max(speed, 1e-6)))
+    }
+
+    public static func lead(velocity: Vec2, stepDuration: Double, length: Double) -> Vec2 {
+        let rawLead = velocity * (stepDuration * 0.5)
+        return rawLead.normalized(or: .zero) * min(rawLead.length, 0.05 * length)
+    }
+
+    /// Moves feet that are in the air. `landing(i)` is where leg i lands now.
+    public static func advanceSteps(_ legs: inout [Leg], dt: Double, stepDuration: Double,
+                                    landing: (Int) -> Vec2, attach: [Vec2?], reach: [Double]) {
+        for i in legs.indices {
+            guard var p = legs[i].stepProgress else { continue }
+            p += dt / stepDuration
+            let target = landing(i)
+            if p >= 1 {
+                legs[i].foot = target
+                legs[i].stepProgress = nil
+            } else {
+                var foot = Vec2.lerp(legs[i].stepStart, target, GMath.easeInOut(p))
+                // A foot in the air is carried by the leg: keep it within reach
+                // while the body moves on from where the step started.
+                if let a = attach[i], foot.distance(to: a) > reach[i] {
+                    foot = a + (foot - a).normalized() * reach[i]
+                }
+                legs[i].foot = foot
+                legs[i].stepProgress = p
+            }
+        }
+    }
+
+    /// Lifts the group that most needs to step, taking turns.
+    public static func startSteps(_ legs: inout [Leg], lastGroup: inout Int, ideal: [Vec2], attach: [Vec2?],
+                                  reach: [Double], length: Double, still: Bool, tuning: Tuning) {
+        let groups = (legs.map(\.group).max() ?? 0) + 1
+        let stepping = Set(legs.filter { !$0.isPlanted }.map(\.group))
+        let trigger = (still ? tuning.stillTrigger : tuning.trigger) * length
+        let maxStretch = tuning.maxStretch * length
+
+        // Pick the group that most needs to step, alternating when tied.
+        var need = Array(repeating: 0.0, count: groups)
+        var forced = Array(repeating: false, count: groups)
+        // Measured from the rest position, so the stance is centred on it:
+        // feet land ahead of it and lift once they have fallen behind it.
+        for (i, leg) in legs.enumerated() where leg.isPlanted {
+            let err = leg.foot.distance(to: ideal[i])
+            need[leg.group] = max(need[leg.group], err)
+            let overReach = attach[i].map { leg.foot.distance(to: $0) > reach[i] } ?? false
+            if err > maxStretch || overReach { forced[leg.group] = true }
+        }
+        let preferred = (lastGroup + 1) % groups
+        for k in 0..<groups {
+            let g = (preferred + k) % groups
+            let otherBusy = stepping.contains { $0 != g }
+            guard !stepping.contains(g), need[g] > trigger, !otherBusy || forced[g] else { continue }
+            for i in legs.indices where legs[i].group == g && legs[i].isPlanted {
+                let err = legs[i].foot.distance(to: ideal[i])
+                // In a stopped pose only feet that are noticeably off move.
+                if err > trigger * 0.35 || forced[g] {
+                    legs[i].stepStart = legs[i].foot
+                    legs[i].stepProgress = 0
+                }
+            }
+            lastGroup = g
+            break
+        }
+        // Rescue: a planted foot the body has swung out of reach (a quick turn
+        // on the spot) steps even while its partners are still in the air.
+        for i in legs.indices where legs[i].isPlanted {
+            if let a = attach[i], legs[i].foot.distance(to: a) > reach[i] {
+                legs[i].stepStart = legs[i].foot
+                legs[i].stepProgress = 0
+            }
+        }
     }
 }

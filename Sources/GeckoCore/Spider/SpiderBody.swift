@@ -35,66 +35,40 @@ public struct SpiderLeg: Sendable {
     public var lift: Double { stepProgress.map { sin(.pi * $0) } ?? 0 }
 }
 
-/// Eight-legged gait: the two tetrapod groups alternate, like the gecko's
-/// trot (`Gait`) with four legs per group. Feet are stored in world
-/// coordinates and stay planted while the body moves over them.
+/// Eight-legged gait: the gecko's trot generalised (`GroupGait`, the same
+/// stepping rule, swing timing and eased foot arc), with the two tetrapod
+/// groups taking turns. Feet are stored in world coordinates and stay
+/// planted while the body moves over them.
 public struct SpiderGait: Sendable {
     public private(set) var legs: [SpiderLeg]
     private var lastGroup = 1
+    private var stillTime = 0.0
 
     public init(feet: [Vec2]) {
         legs = (0..<8).map { SpiderLeg(index: $0, foot: feet[$0], stepStart: feet[$0], stepProgress: nil) }
     }
 
-    public mutating func update(dt: Double, ideal: [Vec2], velocity: Vec2, length L: Double,
+    public mutating func update(dt: Double, ideal rawIdeal: [Vec2], velocity: Vec2, length L: Double,
                                 attach: [Vec2], reach: [Double]) {
+        let ideal = rawIdeal.indices.map { rawIdeal[$0] + legs[$0].stepOffset }
         let speed = velocity.length
-        let speedFactor = GMath.clamp(speed / (3 * L), 0, 1)
-        let stepDuration = max(0.05, min(GMath.lerp(0.16, 0.08, speedFactor), 0.12 * L / max(speed, 1e-6)))
-        let rawLead = velocity * (stepDuration * 0.6)
-        let lead = rawLead.normalized(or: .zero) * min(rawLead.length, 0.08 * L)
-
+        // Long legs: a longer stride per swing, so feet don't flick across in a few frames.
+        let stepDuration = GroupGait.stepDuration(speed: speed, length: L, stride: 0.24 * L)
+        let lead = GroupGait.lead(velocity: velocity, stepDuration: stepDuration, length: L)
+        stillTime = speed < 0.05 * L ? stillTime + dt : 0
         func landing(_ i: Int) -> Vec2 {
-            let t = ideal[i] + lead + legs[i].stepOffset
+            let t = ideal[i] + lead
             let d = t - attach[i]
-            return d.length > 0.95 * reach[i] ? attach[i] + d.normalized() * (0.95 * reach[i]) : t
+            return d.length > 0.92 * reach[i] ? attach[i] + d.normalized() * (0.92 * reach[i]) : t
         }
-
+        var group = legs.map { GroupGait.Leg(group: $0.group, foot: $0.foot, stepStart: $0.stepStart, stepProgress: $0.stepProgress) }
+        GroupGait.advanceSteps(&group, dt: dt, stepDuration: stepDuration, landing: landing, attach: attach, reach: reach)
+        GroupGait.startSteps(&group, lastGroup: &lastGroup, ideal: ideal, attach: attach, reach: reach, length: L,
+                             still: stillTime > 0.12, tuning: .init(trigger: 0.08, stillTrigger: 0.02, maxStretch: 0.2))
         for i in legs.indices {
-            guard var p = legs[i].stepProgress else { continue }
-            p += dt / stepDuration
-            let target = landing(i)
-            if p >= 1 {
-                legs[i].foot = target
-                legs[i].stepProgress = nil
-            } else {
-                var foot = Vec2.lerp(legs[i].stepStart, target, GMath.easeInOut(p))
-                if foot.distance(to: attach[i]) > reach[i] { foot = attach[i] + (foot - attach[i]).normalized() * reach[i] }
-                legs[i].foot = foot
-                legs[i].stepProgress = p
-            }
-        }
-
-        let stepping = Set(legs.filter { !$0.isPlanted }.map(\.group))
-        let moving = speed > 0.05 * L
-        let trigger = (moving ? 0.07 : 0.03) * L
-        var need = [0.0, 0.0], forced = [false, false]
-        for leg in legs where leg.isPlanted {
-            let err = leg.foot.distance(to: ideal[leg.index] + leg.stepOffset)
-            need[leg.group] = max(need[leg.group], err)
-            if err > 0.22 * L || leg.foot.distance(to: attach[leg.index]) > reach[leg.index] { forced[leg.group] = true }
-        }
-        let preferred = 1 - lastGroup
-        for g in [preferred, 1 - preferred] {
-            guard !stepping.contains(g), need[g] > trigger, !stepping.contains(1 - g) || forced[g] else { continue }
-            for i in legs.indices where legs[i].group == g && legs[i].isPlanted {
-                if legs[i].foot.distance(to: ideal[i] + legs[i].stepOffset) > trigger * 0.4 || forced[g] {
-                    legs[i].stepStart = legs[i].foot
-                    legs[i].stepProgress = 0
-                }
-            }
-            lastGroup = g
-            break
+            legs[i].foot = group[i].foot
+            legs[i].stepStart = group[i].stepStart
+            legs[i].stepProgress = group[i].stepProgress
         }
     }
 
@@ -118,11 +92,12 @@ public struct SpiderGait: Sendable {
         }
     }
 
-    /// Holds every foot at the given spot, off the ground (dangling, falling).
-    public mutating func hold(feet: [Vec2]) {
+    /// Off the ground (dangling, falling): the feet ease toward the given
+    /// spots instead of jumping there.
+    public mutating func hold(feet: [Vec2], dt: Double) {
         for i in legs.indices {
-            legs[i].foot = feet[i]
-            legs[i].stepStart = feet[i]
+            legs[i].foot = GMath.damp(legs[i].foot, feet[i], rate: 12, dt: dt)
+            legs[i].stepStart = legs[i].foot
             legs[i].stepProgress = nil
         }
     }
@@ -144,6 +119,8 @@ public struct SpiderPose: Sendable {
     public var cephCenter: Vec2
     public var cephRadii: Vec2
     public var abdomenCenter: Vec2
+    /// The abdomen's long axis (it trails the body's turns a little).
+    public var abdomenAxis: Vec2
     public var abdomenRadii: Vec2
     public var legs: [LegPose]
     /// Two big front eyes, then two tiny ones beside them.
@@ -204,9 +181,8 @@ public struct SpiderPainter {
     /// Abdomen and cephalothorax as one shape (both ellipses wind the same
     /// way, so they merge; the waist shows as a notch between them).
     private func body(_ pose: SpiderPose) -> GPath {
-        let a = pose.heading.angle
-        return GPath.ellipse(center: pose.abdomenCenter, rx: pose.abdomenRadii.x, ry: pose.abdomenRadii.y, angle: a)
-            .appending(.ellipse(center: pose.cephCenter, rx: pose.cephRadii.x, ry: pose.cephRadii.y, angle: a))
+        GPath.ellipse(center: pose.abdomenCenter, rx: pose.abdomenRadii.x, ry: pose.abdomenRadii.y, angle: pose.abdomenAxis.angle)
+            .appending(.ellipse(center: pose.cephCenter, rx: pose.cephRadii.x, ry: pose.cephRadii.y, angle: pose.heading.angle))
     }
 
     /// The silhouette in black at 16% opacity, offset, in two calls (legs, body).
@@ -225,7 +201,7 @@ public struct SpiderPainter {
     /// The chevron: soft ellipses down the abdomen, each bowed into a
     /// shallow V pointing forward, smaller toward the back.
     private func drawChevron(_ pose: SpiderPose, on canvas: GeckoCanvas) {
-        let h = pose.heading, p = h.perpendicular
+        let h = pose.abdomenAxis, p = h.perpendicular
         let rx = pose.abdomenRadii.x, ry = pose.abdomenRadii.y
         var marks = GPath()
         for (i, f) in [0.3, -0.05, -0.38].enumerated() {
@@ -239,42 +215,45 @@ public struct SpiderPainter {
     }
 }
 
-/// Draws webs: thin round strokes of white at about half opacity (they read
-/// on light and dark wallpapers), over the same flat shadow at very low opacity.
+/// Draws webs so they read on any background, in the same flat style:
+/// every strand twice, a thin warm-dark under-stroke and a light strand on
+/// top (on white the dark line shows, on dark wallpapers the light one).
 public enum WebPainter {
-    public static let strandColor = RGBA(1, 1, 1)
-    public static let strandOpacity = 0.55
-    public static let shadowOpacity = 0.09
+    public static let underColor = RGBA(0.227, 0.2, 0.173)   // #3a332c
+    public static let underOpacity = 0.4
+    public static let underWidth = 1.6
+    public static let strandColor = RGBA(1, 0.98, 0.94)
+    public static let strandOpacity = 0.78
     public static let width = 1.0
 
-    public static func paint(_ web: WebSimulation, on canvas: GeckoCanvas) {
-        let strands = web.visibleStrands()
-        guard !strands.isEmpty else { return }
-        let offset = PetPaint.shadowOffset(web.scale)
+    public static func paint(_ web: WebSimulation, thread: (Vec2, Vec2)? = nil, on canvas: GeckoCanvas) {
         // Group by opacity (fading pieces), one stroke call per group, so
         // crossings don't double up.
         var groups: [Int: GPath] = [:]
-        for s in strands {
+        for s in web.visibleStrands() {
             let k = Int((s.opacity * 8).rounded(.up))
             guard k > 0 else { continue }
             var p = groups[k] ?? GPath()
             p.move(s.a); p.line(s.b)
             groups[k] = p
         }
-        for (k, path) in groups {
-            let o = Double(k) / 8
-            canvas.stroke(path.translated(by: offset), color: RGBA(0, 0, 0, shadowOpacity * o), width: width)
+        if let t = thread {
+            var p = groups[8] ?? GPath()
+            p.move(t.0); p.line(t.1)
+            groups[8] = p
         }
-        for (k, path) in groups {
-            let o = Double(k) / 8
-            canvas.stroke(path, color: strandColor.withAlpha(strandOpacity * o), width: width)
+        for (k, path) in groups.sorted(by: { $0.key < $1.key }) {
+            canvas.stroke(path, color: underColor.withAlpha(underOpacity * Double(k) / 8), width: underWidth)
+        }
+        for (k, path) in groups.sorted(by: { $0.key < $1.key }) {
+            canvas.stroke(path, color: strandColor.withAlpha(strandOpacity * Double(k) / 8), width: width)
         }
     }
 
-    /// One loose thread (a dragline, a strand being laid).
+    /// One loose thread (a dragline).
     public static func thread(_ a: Vec2, _ b: Vec2, length L: Double, on canvas: GeckoCanvas) {
         let p = GPath.polyline([a, b])
-        canvas.stroke(p.translated(by: PetPaint.shadowOffset(L)), color: RGBA(0, 0, 0, shadowOpacity), width: width)
+        canvas.stroke(p, color: underColor.withAlpha(underOpacity), width: underWidth)
         canvas.stroke(p, color: strandColor.withAlpha(strandOpacity), width: width)
     }
 }

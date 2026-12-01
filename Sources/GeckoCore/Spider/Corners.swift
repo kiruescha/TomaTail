@@ -13,7 +13,7 @@ public struct WebSite: Sendable, Equatable {
 public enum CornerFinder {
     /// The square a web of `radius` takes up next to its corner.
     public static func footprint(origin: Vec2, inward: Vec2, radius R: Double) -> Rect {
-        let s = 1.75 * R
+        let s = 1.08 * R
         return Rect(x: inward.x > 0 ? origin.x : origin.x - s, y: inward.y > 0 ? origin.y : origin.y - s, width: s, height: s)
     }
 
@@ -37,7 +37,8 @@ public enum CornerFinder {
                 // Top corners first (webs hang), then nearer ones, with a little randomness.
                 let score = (inward.y < 0 ? 0 : 1.2) + c.distance(to: p) / max(d.width, d.height) + rng.range(0, 0.5)
                 let site = WebSite(base: WebBase(.screen(corner: c), inward: inward), origin: c, key: key)
-                if windows.contains(where: { $0.frame.intersection(box) != nil }) {
+                // A maximised window (a wall) counts as the desktop: the web goes on it.
+                if windows.contains(where: { !(scene?.walls.contains($0.id) ?? false) && $0.frame.intersection(box) != nil }) {
                     covered.append((site, score))
                 } else {
                     free.append((site, score))
@@ -45,7 +46,7 @@ public enum CornerFinder {
             }
         }
         var inWindows: [(WebSite, Double)] = []
-        for (i, w) in windows.enumerated() where w.frame.width > 2.4 * R && w.frame.height > 2.1 * R + WebBase.titleBar {
+        for (i, w) in windows.enumerated() where w.frame.width > 1.6 * R && w.frame.height > 1.4 * R + WebBase.titleBar {
             for inward in [Vec2(1, -1), Vec2(-1, -1)] {
                 let key = "window \(w.id) \(inward.x > 0 ? "left" : "right")"
                 guard !excluding.contains(key) else { continue }

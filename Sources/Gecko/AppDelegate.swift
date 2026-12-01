@@ -17,9 +17,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menu: StatusMenu?
     private var currentScreenID: CGDirectDisplayID?
     private var selfTest: SelfTest?
-    /// A pet that stays home (the spider) while the user is on another desktop:
-    /// its windows stay on its own Space and it isn't updated until they show again.
-    private var petAway = false
     /// `--pet gecko|spider` (self-test): overrides the saved choice without saving it.
     private let petOverride = SelfTest.requestedPet()
 
@@ -77,14 +74,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let paused = pet.isPaused
         pet = makePet(kind)
         pet.isPaused = paused
-        petAway = false
         currentScreenID = nil
     }
 
     // MARK: Frame loop
 
     private func frame(_ dt: Double) {
-        guard !petAway else { clock.stop(); return }
         let cursor = selfTest?.syntheticCursor(dt: dt, screens: screens)
             ?? cursorTracker.sample(dt: dt, gecko: pet.focus, screens: screens)
         selfTest?.syntheticWindows(dt: dt, screens: screens)
@@ -198,18 +193,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The gecko's overlay belongs to one Space, so during a swipe it slides
     /// away with the old desktop. Once the new desktop shows, the gecko walks
     /// in from the side of the desktop it left (`DesktopSwitch.entersFromRight`).
-    /// A pet that stays home (the spider) keeps its windows on its own Space
-    /// and is paused until its desktop shows again.
+    /// The spider does the same, leaving its old web behind and building a
+    /// new one on the new desktop.
     private func spaceChanged(retry: Int = 0) {
         windowTracker.nudge()
-        if petAway {
-            guard overlay.isOnActiveSpace() == true else { return }
-            petAway = false
-            DebugLog.write("Space changed: back on the \(pet.displayName.lowercased())'s desktop")
-            currentScreenID = nil
-            if settings.isVisible { frame(0) }
-            return
-        }
         guard let screen = DesktopGeometry.screen(containing: pet.focus, in: screens) else { return }
         let (direction, detail) = spaceDirection.update(display: screen.id)
         // The Space list can lag the notification a little: look again shortly.
@@ -224,13 +211,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DebugLog.write("Space changed: \(detail), direction \(direction), overlay left behind \(String(describing: leftBehind)), "
                        + "enters from the \(fromRight ? "right" : "left")")
         guard settings.isVisible, leftBehind == true else { return }
-        guard pet.desktopSwitched(to: screen.walkable, fromRight: fromRight) else {
-            petAway = true
-            clock.stop()
-            DebugLog.write("The \(pet.displayName.lowercased()) stays home on its own desktop")
-            return
-        }
         overlay.abandonSpace()
+        _ = pet.desktopSwitched(to: screen.walkable, fromRight: fromRight)
+        DebugLog.write("The \(pet.displayName.lowercased()) walks in on the new desktop at \(pet.focus)")
         currentScreenID = nil
         frame(0)
     }
