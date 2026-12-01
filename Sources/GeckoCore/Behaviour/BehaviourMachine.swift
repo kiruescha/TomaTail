@@ -607,6 +607,26 @@ public struct BehaviourMachine: Sendable {
         isSneaking = true
     }
 
+    /// Arriving on a new desktop: walk in from the screen edge to `point`.
+    public mutating func walkIn(to point: Vec2, context c: Context, rng: inout SeededRandom) {
+        enter(.walk, c, &rng)
+        target = point
+        pendingFace = nil
+        cruiseSpeed = rng.range(1.1, 1.4) * c.length * c.speedMultiplier
+    }
+
+    /// The window that hid it went away: a resting gecko glances around
+    /// (a sleeping one wakes up).
+    public mutating func uncovered(context c: Context, rng: inout SeededRandom) {
+        switch state {
+        case .sleep: enter(.waking, c, &rng)
+        case .idle, .grip, .look:
+            embarrassed = true  // quick glances to both sides
+            enter(.look, c, &rng)
+        default: break
+        }
+    }
+
     /// States in which being covered by a window is fine (or can't be helped).
     public var toleratesCover: Bool { [.hide, .fall, .ride, .sleep, .waking, .startle, .pounce].contains(state) || isSneaking }
 

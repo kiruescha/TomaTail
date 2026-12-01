@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let clock = FrameClock()
     private let cursorTracker = CursorTracker()
     private let windowTracker = WindowTracker()
+    private let spaceDirection = SpaceDirection()
+    private let accessibility = AccessibilityWatcher()
     private var menu: StatusMenu?
     private var currentScreenID: CGDirectDisplayID?
     private var selfTest: SelfTest?
@@ -28,14 +30,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = StatusMenu(settings: settings)
         menu.onChange = { [weak self] in self?.apply($0) }
         menu.onPauseToggle = { [weak self] in self?.simulation.isPaused = $0 }
+        menu.onRequestAccessibility = { [weak self] in
+            AccessibilityWatcher.requestAccess()
+            self?.accessibility.followFrontmost()
+        }
         self.menu = menu
+        windowTracker.displays = screens.map(\.walkable)
+        accessibility.onChange = { [weak self] in self?.windowTracker.nudge() }
 
         clock.onFrame = { [weak self] dt in self?.frame(dt) }
         observeSystem()
         apply(settings)
 
         if let seconds = SelfTest.requestedDuration() {
-            selfTest = SelfTest(duration: seconds, overlay: overlay, simulation: simulation)
+            selfTest = SelfTest(duration: seconds, overlay: overlay, simulation: simulation, windowTracker: windowTracker)
             selfTest?.windowReport = { [windowTracker] in
                 String(format: "windows: %d on screen, %d scans (avg %.2f ms, median %.2f ms, max %.1f ms), %d single-window refreshes",
                        windowTracker.scene.windows.count, windowTracker.scans, windowTracker.averageScanMilliseconds,
@@ -49,10 +57,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func frame(_ dt: Double) {
         let cursor = selfTest?.syntheticCursor(dt: dt, screens: screens)
             ?? cursorTracker.sample(dt: dt, gecko: simulation.locomotion.position, screens: screens)
-        let scene = settings.interactsWithWindows ? windowTracker.update(dt: dt, riding: simulation.surface) : nil
+        selfTest?.syntheticWindows(dt: dt, screens: screens)
+        var scene: DesktopScene?
+        if settings.interactsWithWindows {
+            let down = NSEvent.pressedMouseButtons & 1 != 0
+            scene = windowTracker.update(dt: dt, riding: simulation.surface, mouseDown: down || selfTest?.dragging == true,
+                                         cursor: down ? DesktopGeometry.cursorLocation() : nil)
+        }
         simulation.step(dt: dt, cursor: cursor, scene: scene)
         let pose = simulation.pose()
-        overlay.render(pose, screens: screens, occluders: simulation.occluders)
+        overlay.render(pose, screens: screens, layer: scene == nil ? .top : simulation.drawLayer,
+                       walls: windowTracker.walls, generation: windowTracker.generation)
         let activity = simulation.activity
         clock.setActivity(activity)
         followGeckoWithClock(pose)
@@ -100,6 +115,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // No point animating while the displays sleep.
         let ws = NSWorkspace.shared.notificationCenter
+        // Swiped to another desktop.
+        ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.spaceChanged() }
+        }
         ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.clock.stop() }
         }
@@ -112,8 +131,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The gecko's overlay belongs to one Space, so during a swipe it slides
+    /// away with the old desktop. Once the new desktop shows, the gecko walks
+    /// in from the side it came from: from the right after a swipe to the
+    /// next desktop, from the left after one to the previous desktop.
+    private func spaceChanged() {
+        windowTracker.nudge()
+        guard let screen = DesktopGeometry.screen(containing: simulation.locomotion.position, in: screens) else { return }
+        let direction = spaceDirection.update(display: screen.id)
+        let leftBehind = overlay.isLeftBehind(on: screen.id)
+        NSLog("Gecko: Space changed, direction %d, overlay left behind: %@", direction, String(describing: leftBehind))
+        guard settings.isVisible, leftBehind == true else { return }
+        overlay.abandonSpace()
+        simulation.walkIn(to: screen.walkable, fromRight: direction >= 0)
+        currentScreenID = nil
+        frame(0)
+    }
+
     private func screensChanged() {
         screens = DesktopGeometry.screens()
+        windowTracker.displays = screens.map(\.walkable)
         overlay.syncDisplays(screens)
         simulation.setWorld(world())
         currentScreenID = nil

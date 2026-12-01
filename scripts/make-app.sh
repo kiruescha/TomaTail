@@ -29,7 +29,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-# Ad-hoc signature. Phase 4 (Accessibility) will need a stable signing
-# identity, otherwise macOS forgets the permission after every rebuild.
-codesign --force --sign - "$APP"
+# Sign with a stable identity when there is one (an "Apple Development"
+# certificate from Xcode): macOS ties the Accessibility permission ("Live
+# Window Tracking") to the signature, and with an ad-hoc signature it forgets
+# the grant after every rebuild. Override with GECKO_SIGN_IDENTITY=- for ad-hoc.
+IDENTITY="${GECKO_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
+if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ] && codesign --force --sign "$IDENTITY" "$APP" 2>/dev/null; then
+  echo "Signed with: $IDENTITY"
+else
+  codesign --force --sign - "$APP"
+  echo "Signed ad-hoc (Accessibility permission won't survive rebuilds)"
+fi
 echo "Built $APP"

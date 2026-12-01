@@ -42,6 +42,132 @@ final class SelfTest {
     private var synthStill = 0.0
     private var synthAnchor: Vec2?
     var windowReport: (() -> String)?
+    private let windowTracker: WindowTracker
+
+    // `--synthetic-windows`: a real test window of our own (the tracker is told
+    // to treat it as an app window) that opens under the gecko, carries it
+    // around, closes under it, and reopens over it, on a 14 s loop. Measures
+    // riding accuracy and checks that the overlay sits at the right place in
+    // the window stack.
+    private let syntheticWindowsOn = CommandLine.arguments.contains("--synthetic-windows")
+    private var testWindow: NSWindow?
+    private var winTime = 0.0
+    private var winBase = Rect(x: 0, y: 0, width: 1, height: 1)
+    private var winFrame: Rect?
+    private var seated = false
+    private var rideOffset: Vec2?
+    private var rideErrors: [Double] = []
+    private var orderChecks = 0
+    private var orderOK = 0
+    private var orderFailures: [String] = []
+    private var sinceOrderCheck = 0.0
+    /// The synthetic window is "being dragged": the app treats the mouse as held.
+    private(set) var dragging = false
+
+    func syntheticWindows(dt: Double, screens: [DesktopScreen]) {
+        guard syntheticWindowsOn else { return }
+        let L = simulation.settings.length
+        let head = simulation.locomotion.position
+        guard let s = screens.first(where: { $0.frame.contains(head) }) ?? screens.first else { return }
+        let w = testWindow ?? makeTestWindow()
+        let id = UInt32(w.windowNumber)
+        winTime += dt
+        let t = winTime.truncatingRemainder(dividingBy: 14)
+        let area = s.walkable
+        func fit(_ r: Rect) -> Rect {
+            Rect(x: GMath.clamp(r.minX, area.minX + 10, area.maxX - r.width - 10),
+                 y: GMath.clamp(r.minY, area.minY + 10, area.maxY - r.height - 10), width: r.width, height: r.height)
+        }
+        var frame: Rect?
+        dragging = t > 1.3 && t < 5.6
+        if t < 9 {
+            if winFrame == nil || t < dt * 1.5 {
+                // Opens under the gecko, its head in the upper middle.
+                winBase = fit(Rect(x: head.x - 2.5 * L, y: head.y - 2.2 * L, width: 5 * L, height: 3.2 * L))
+                seated = false
+                rideOffset = nil
+            }
+            var f = winBase
+            if t > 1.5 && t < 5.5 {
+                let u = t - 1.5
+                let amp = Vec2(min(3 * L, (area.width - f.width) / 2 - 20), min(1.2 * L, (area.height - f.height) / 2 - 20))
+                let w = 2 * Double.pi * u / 4  // one loop, back where it started
+                f.origin += Vec2(amp.x * sin(w), amp.y * (1 - cos(w)) / 2)
+                f = fit(f)
+            }
+            frame = f
+        } else if t >= 11 && t < 13.9 {
+            if winFrame == nil {  // reopens over the gecko
+                winBase = fit(Rect(x: head.x - 1.5 * L, y: head.y - 1.2 * L, width: 3.6 * L, height: 2.6 * L))
+            }
+            frame = winBase
+        }
+        if let f = frame {
+            if winFrame != f { w.setFrame(f.cg, display: false) }
+            if !w.isVisible { w.orderFrontRegardless() }
+        } else if w.isVisible {
+            w.orderOut(nil)
+        }
+        winFrame = frame
+
+        // Seat the gecko on the window once the tracker has seen it.
+        if t < 9, !seated, let f = frame, let seen = simulation.surfaces.scene.window(id)?.frame,
+           seen.origin.distance(to: f.origin) < 2, abs(seen.width - f.width) < 2 {
+            simulation.seat(on: .window(id))
+            seated = true
+        }
+        // Riding accuracy: the head keeps its offset to the window while it moves.
+        if t > 1.5 && t < 5.5, simulation.surface == .window(id), let f = frame {
+            let off = simulation.locomotion.position - f.origin
+            if let r = rideOffset { rideErrors.append(off.distance(to: r)) } else { rideOffset = off }
+        } else if t > 5.5 && t < 6 {
+            rideOffset = nil
+        }
+        sinceOrderCheck += dt
+        if sinceOrderCheck > 0.25 {
+            sinceOrderCheck = 0
+            checkOrder(testID: id)
+        }
+    }
+
+    private func makeTestWindow() -> NSWindow {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless],
+                         backing: .buffered, defer: false)
+        w.backgroundColor = NSColor(white: 0.82, alpha: 1)
+        w.hasShadow = true
+        w.ignoresMouseEvents = true
+        w.isReleasedWhenClosed = false
+        w.collectionBehavior = [.ignoresCycle]
+        testWindow = w
+        windowTracker.includeOwnWindow = UInt32(w.windowNumber)
+        return w
+    }
+
+    /// Is the overlay where the gecko's layer says, in the real window stack?
+    private func checkOrder(testID: UInt32) {
+        let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        let overlayIDs = Set(overlay.windowList.filter(\.isVisible).map { $0.windowNumber })
+        guard !overlayIDs.isEmpty else { return }
+        let stack = info.compactMap { d -> (id: Int, layer: Int)? in
+            guard let n = d[kCGWindowNumber as String] as? Int, let l = d[kCGWindowLayer as String] as? Int else { return nil }
+            return (n, l)
+        }
+        guard let ov = stack.firstIndex(where: { overlayIDs.contains($0.id) }) else { return }
+        let layer = simulation.drawLayer
+        let ok: Bool
+        switch layer {
+        case .top:
+            ok = stack[ov].layer > 0
+        case .above(let id):
+            let target = stack.firstIndex { $0.id == Int(id) }
+            ok = stack[ov].layer == 0 && target.map { $0 > ov && stack[ov + 1..<$0].allSatisfy { overlayIDs.contains($0.id) || $0.layer != 0 } } ?? false
+        case .desktop:
+            let normal = stack.filter { $0.layer == 0 && !overlayIDs.contains($0.id) && $0.id == Int(testID) }
+            ok = stack[ov].layer == 0 && normal.allSatisfy { w in (stack.firstIndex { $0.id == w.id } ?? 0) < ov }
+        }
+        orderChecks += 1
+        if ok { orderOK += 1 } else if orderFailures.count < 5 { orderFailures.append("\(layer)") }
+    }
     private var surfaceFrames: [String: Int] = [:]
     private var hiddenFrames = 0
 
@@ -78,8 +204,9 @@ final class SelfTest {
                            onSameDisplay: DesktopGeometry.screen(containing: p, in: screens)?.id == s.id)
     }
 
-    init(duration: Double, overlay: OverlayController, simulation: GeckoSimulation) {
+    init(duration: Double, overlay: OverlayController, simulation: GeckoSimulation, windowTracker: WindowTracker) {
         self.duration = duration
+        self.windowTracker = windowTracker
         self.overlay = overlay
         self.simulation = simulation
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
@@ -99,6 +226,10 @@ final class SelfTest {
             let d = head.distance(to: last)
             distance += d
             maxStep = max(maxStep, d)
+            if d > 40, ProcessInfo.processInfo.environment["GECKO_DEBUG_JUMPS"] != nil {
+                print(String(format: "jump %.0f pt at %.2f s in %@ on %@ (window time %.2f)", d, Date().timeIntervalSince(start),
+                             state.rawValue, "\(simulation.surface)", winTime.truncatingRemainder(dividingBy: 14)))
+            }
         }
         lastHead = head
     }
@@ -120,6 +251,15 @@ final class SelfTest {
         lines.append("cursor: " + (synthetic ? "synthetic" : "real") + ", entries: "
                      + BehaviourState.cursorDriven.map { "\($0.rawValue) \(entries[$0] ?? 0)" }.sorted().joined(separator: ", "))
         if let w = windowReport?() { lines.append(w) }
+        if syntheticWindowsOn {
+            let e = rideErrors.sorted()
+            lines.append(String(format: "synthetic windows: ride samples %d, offset error median %.1f pt, p95 %.1f pt, max %.1f pt; "
+                                + "stack order checks %d/%d ok", e.count, e.isEmpty ? 0 : e[e.count / 2],
+                                e.isEmpty ? 0 : e[min(e.count - 1, Int(Double(e.count) * 0.95))], e.last ?? 0, orderOK, orderChecks)
+                         + (orderFailures.isEmpty ? "" : " (wrong at: \(orderFailures.joined(separator: ", ")))"))
+            lines.append("window entries: " + BehaviourState.windowDriven.map { "\($0.rawValue) \(entries[$0] ?? 0)" }.sorted().joined(separator: ", ")
+                         + ", fall \(entries[.fall] ?? 0)")
+        }
         lines.append("surface (frames): " + surfaceFrames.map { "\($0.key) \($0.value)" }.sorted().joined(separator: ", ")
                      + ", partly behind windows: \(hiddenFrames)")
         lines.append(String(format: "head travelled: %.0f pt  largest single-frame move: %.1f pt", distance, maxStep))

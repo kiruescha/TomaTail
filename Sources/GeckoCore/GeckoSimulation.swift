@@ -94,9 +94,13 @@ public final class GeckoSimulation {
     /// Which window (or the desktop) the gecko is on. Fed by the scene passed to `step`.
     public private(set) var surfaces = SurfaceTracker()
     public var surface: Surface { surfaces.surface }
-    /// Windows in front of the gecko's layer: the renderer erases the gecko where they are.
+    /// Windows in front of the gecko's layer (it is hidden where they are).
     public var occluders: [Rect] { surfaces.occluders }
+    /// Where the app should put the gecko in the window stack; the window
+    /// server then does the hiding behind windows, pixel-exact and without lag.
+    public var drawLayer: DrawLayer { surfaces.drawLayer }
     private var coveredTime = 0.0
+    private var hiddenTime = 0.0
     private var carriedRecently = 0.0
 
     private var plan: BodyPlan
@@ -175,6 +179,31 @@ public final class GeckoSimulation {
         behaviour.forceRest(0.8, context: context(), rng: &rng)
         lastState = behaviour.state
         surfaces.seat(on: surfaces.scene.frontmost(at: p))
+    }
+
+    /// Puts the gecko on surface `s` where it stands (self-test, tests).
+    public func seat(on s: Surface) { surfaces.seat(on: s) }
+
+    /// Arrives on a new desktop (Space): starts just inside the left or right
+    /// edge of `area` with its body still beyond the edge (off screen) and
+    /// walks in. Keeps its height. The side is flipped when another display
+    /// adjoins it there, so the body never shows on the neighbouring display.
+    public func walkIn(to area: Rect, fromRight preferRight: Bool) {
+        let L = settings.length
+        let y = GMath.clamp(locomotion.position.y, area.minY + 0.9 * L, max(area.minY + 0.9 * L, area.maxY - 0.9 * L))
+        func blocked(_ right: Bool) -> Bool {
+            world.contains(Vec2(right ? area.maxX + 0.5 * L : area.minX - 0.5 * L, y), margin: 0)
+        }
+        let fromRight = blocked(preferRight) && !blocked(!preferRight) ? !preferRight : preferRight
+        let x = fromRight ? area.maxX - 0.02 * L : area.minX + 0.02 * L
+        locomotion.heading = fromRight ? .pi : 0
+        surfaces.reset()  // a new desktop: seat afresh on the next window list
+        place(at: Vec2(x, y))
+        hiddenTime = 0
+        coveredTime = 0
+        let into = rng.range(1.6, 3.0) * L * (fromRight ? -1 : 1)
+        behaviour.walkIn(to: Vec2(x + into, y), context: context(), rng: &rng)
+        stateChanged()
     }
 
     /// Switches behaviour right away (preview tool, tests).
@@ -310,9 +339,14 @@ public final class GeckoSimulation {
     /// out to the nearest spot it can be seen, or hops on top if there's none.
     private func checkCover(_ dt: Double) {
         let scene = surfaces.scene
-        guard !scene.windows.isEmpty else { coveredTime = 0; return }
         let probe = [spine.points[1], spine.sample(at: 0.25).point, spine.sample(at: 0.42).point]
-        let hidden = scene.visibleFraction(probe, on: surfaces.drawSurface) < 0.34
+        let hidden = !scene.windows.isEmpty && scene.visibleFraction(probe, on: surfaces.drawSurface) < 0.34
+        // A window that covered it moved away: blink at the light, glance around.
+        if !hidden, hiddenTime > 0.6, locomotion.speed < 0.2 * settings.length {
+            behaviour.uncovered(context: context(), rng: &rng)
+            if behaviour.state != lastState { stateChanged() }
+        }
+        hiddenTime = hidden ? hiddenTime + dt : 0
         coveredTime = hidden && !behaviour.toleratesCover ? coveredTime + dt : 0
         guard coveredTime > 2 else { return }
         let L = settings.length
@@ -322,7 +356,7 @@ public final class GeckoSimulation {
             behaviour.emerge(to: p, context: context(), rng: &rng)
             if behaviour.state != lastState { stateChanged() }
             coveredTime = 0
-        } else if coveredTime > 4 {
+        } else if coveredTime > 6 {
             surfaces.seat(on: scene.frontmost(at: locomotion.position))
             squash = 1  // hop up
             coveredTime = 0

@@ -226,3 +226,71 @@ public struct SurfaceTracker: Sendable {
         return surface
     }
 }
+
+// MARK: Walls and drawing layers (Phase 4 polish)
+
+extension DesktopScene {
+    /// Splits raw windows (front to back) into the scene and the "walls".
+    ///
+    /// A wall is a window that covers a whole display (a full-screen app, or a
+    /// window filling the screen): it is the backdrop there, like the desktop,
+    /// not something to climb onto or hide behind. Windows behind a wall on
+    /// its display can't be seen, so they are left out of the scene too.
+    /// - Parameters:
+    ///   - displays: the usable area of each display (below the menu bar).
+    ///   - tolerance: how much of a display a wall may leave uncovered (points).
+    public static func separatingWalls(_ windows: [SceneWindow], displays: [Rect],
+                                       tolerance: Double = 2) -> (scene: DesktopScene, walls: [SceneWindow]) {
+        var scene: [SceneWindow] = [], walls: [SceneWindow] = []
+        var walled: [Rect] = []  // displays already behind a wall
+        for w in windows {
+            if walled.contains(where: { w.frame.insetBy(-tolerance).containsRect($0) || $0.insetBy(-tolerance).containsRect(w.frame) }) {
+                continue  // behind a wall on its display: invisible
+            }
+            if let d = displays.first(where: { w.frame.insetBy(-tolerance).containsRect($0.insetBy(tolerance)) }) {
+                walls.append(w)
+                walled.append(d)
+            } else {
+                scene.append(w)
+            }
+        }
+        return (DesktopScene(windows: scene), walls)
+    }
+
+    /// The same scene with window `id` brought to the front (a click on it
+    /// raises it; used to re-layer before the next window list arrives).
+    public func raising(_ id: UInt32) -> DesktopScene {
+        guard let i = index(of: id), i > 0 else { return self }
+        var w = windows
+        w.insert(w.remove(at: i), at: 0)
+        return DesktopScene(windows: w)
+    }
+}
+
+/// Where a pet's drawing goes in the window stack, so the window server
+/// hides it behind the right windows (pixel-exact, rounded corners and all).
+public enum DrawLayer: Hashable, Sendable {
+    /// Above every window (it is on the frontmost window, or windows are off).
+    case top
+    /// Directly above this window: windows in front of it cover the pet.
+    case above(UInt32)
+    /// On the desktop: behind every window (above a wall, if there is one).
+    case desktop
+}
+
+extension SurfaceTracker {
+    /// The layer to draw the pet at.
+    public var drawLayer: DrawLayer {
+        switch drawSurface {
+        case .desktop: return scene.windows.isEmpty ? .top : .desktop
+        case .window(let id): return scene.index(of: id) == 0 ? .top : .above(id)
+        }
+    }
+}
+
+extension Rect {
+    /// True when `o` lies entirely inside this rectangle.
+    public func containsRect(_ o: Rect) -> Bool {
+        o.minX >= minX && o.maxX <= maxX && o.minY >= minY && o.maxY <= maxY
+    }
+}

@@ -9,6 +9,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onChange: ((AppSettings) -> Void)?
     var isPaused = false
     var onPauseToggle: ((Bool) -> Void)?
+    var onRequestAccessibility: (() -> Void)?
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
@@ -35,6 +36,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let windows = action("Interact with Windows", #selector(toggleWindows))
         windows.state = settings.interactsWithWindows ? .on : .off
         menu.addItem(windows)
+        if settings.interactsWithWindows {
+            if AccessibilityWatcher.isTrusted {
+                let live = NSMenuItem(title: "Live Window Tracking: On", action: nil, keyEquivalent: "")
+                live.isEnabled = false
+                menu.addItem(live)
+            } else {
+                menu.addItem(action("Enable Live Window Tracking…", #selector(requestAccessibility)))
+            }
+        }
         menu.addItem(.separator())
         menu.addItem(submenu("Size", AppSettings.Size.allCases.map { ($0.title, $0 == settings.size, $0.rawValue) },
                              #selector(pickSize(_:))))
@@ -64,6 +74,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func toggleVisible() { settings.isVisible.toggle(); onChange?(settings) }
+    @objc private func requestAccessibility() { onRequestAccessibility?() }
     @objc private func toggleWindows() { settings.interactsWithWindows.toggle(); onChange?(settings) }
     @objc private func toggleFollowCursor() { settings.followsCursor.toggle(); onChange?(settings) }
     @objc private func togglePause() { isPaused.toggle(); onPauseToggle?(isPaused) }
