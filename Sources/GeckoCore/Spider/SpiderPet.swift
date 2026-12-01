@@ -31,11 +31,13 @@ public final class SpiderPet: Pet {
         public var walkSpeed = 3.0
         public var travelSpeed = 2.2
         public var laySpeed = 1.3
-        public var retreatSpeed = 3.4
-        /// Web size: corner to the frame thread, in body lengths.
-        public var webRadius = 4.8
-        /// The hub's distance from each wall, in body lengths.
-        public var hubInset = 1.3
+        public var retreatSpeed = 2.8
+        /// Web size: the longer edge thread, in body lengths.
+        public var webRadius = 5.6
+        /// How far below its resting spot it hangs on its dragline (body lengths).
+        public var hangDepth = 1.7
+        /// Its body keeps this far from the walls (body lengths), so it stays on screen.
+        public var wallClearance = 0.55
         /// The pointer this close to the waiting spider (body lengths) for
         /// `threatDwell` seconds makes it raise its front legs.
         public var threatRadius = 1.5
@@ -113,6 +115,17 @@ public final class SpiderPet: Pet {
     private var openness = 1.0
     private var dangle: (top: Vec2, thread: Bool)?
     private var climbFrom = Vec2.zero
+    private var dropFrom = Vec2.zero
+    /// Hanging on a dragline below a node of its web: (node, current depth).
+    private var hang: (node: Int, depth: Double)?
+    /// Climbing back up that dragline.
+    private var climbing = false
+    private var frameMove = 0.0
+    private var framePosition = Vec2.zero
+    private var swayPhase = 0.0
+    /// Which side each knee bends to (kept until the leg clearly calls for the other).
+    private var kneeSide = Array(repeating: 1.0, count: 8)
+    private var silkBounds: Rect?
 
     // Behaviour bookkeeping.
     private var stateTime = 0.0
@@ -121,6 +134,7 @@ public final class SpiderPet: Pet {
     private var phaseLength = 1.0
     private var nextMaintenance = 30.0
     private var destructions: [Double] = []
+    private var recentBreaks: [Double] = []
     private var cursor: CursorInput?
     private var lastCursor: Vec2?
     private var cursorDwell = 0.0
@@ -185,6 +199,8 @@ public final class SpiderPet: Pet {
     /// in from the side the old desktop left by, picks a corner and builds anew.
     public func desktopSwitched(to area: Rect, fromRight preferRight: Bool) -> Bool {
         let L = bodyLength
+        hang = nil
+        climbing = false
         web = nil
         oldWebs = []
         site = nil
@@ -217,7 +233,7 @@ public final class SpiderPet: Pet {
     private var isStill: Bool {
         let L = bodyLength
         let webMoving = (web.map { !$0.isAsleep && !$0.held } ?? false) || !oldWebs.isEmpty
-        return plan.isEmpty && dangle == nil && !webMoving && speed < 0.01 * L && abs(angularVelocity) < 0.05
+        return plan.isEmpty && dangle == nil && !climbing && frameMove < 0.01 && !webMoving && speed < 0.01 * L && abs(angularVelocity) < 0.05
             && gait.legs.allSatisfy(\.isPlanted) && abs(legRaise) < 0.01 && abs(legExtend - legExtendTarget) < 0.01
             && abs(GMath.wrapAngle(abdomenHeading - heading)) < 0.01 && settleTimer <= 0
     }
@@ -230,11 +246,14 @@ public final class SpiderPet: Pet {
             // The silk being laid gets a small layer of its own, between the
             // spider and the web, so the web's (bigger) window isn't redrawn
             // every frame while the spider walks.
-            if let t = layingThread, let tb = Rect.bounding([t.0, t.1]) {
-                let L = bodyLength
-                out.append(PetLayer(id: "silk", kind: .moving, bounds: tb.insetBy(-3), drawLayer: drawLayer(for: w.base), version: frame,
-                                    paint: { WebPainter.thread(t.0, t.1, length: L, on: $0) }))
-            }
+            // The silk layer stays while the web exists (no window created
+            // and destroyed for every strand), empty while nothing is laid.
+            let t = layingThread
+            let tb = t.flatMap { Rect.bounding([$0.0, $0.1])?.insetBy(-3) } ?? silkBounds
+                ?? Rect(x: position.x, y: position.y, width: 2, height: 2)
+            let L = bodyLength
+            out.append(PetLayer(id: "silk", kind: .moving, bounds: tb, drawLayer: drawLayer(for: w.base), version: frame,
+                                paint: { c in if let t { WebPainter.thread(t.0, t.1, length: L, on: c) } }))
             if let b = w.bounds {
                 out.append(PetLayer(id: webID, kind: .fixed, bounds: b, drawLayer: drawLayer(for: w.base), version: w.version,
                                     paint: { WebPainter.paint(w, on: $0) }))
@@ -247,6 +266,9 @@ public final class SpiderPet: Pet {
         }
         return out
     }
+
+    /// On a dragline (hanging below its web, or dropped in a sulk).
+    public var isOnDragline: Bool { hang != nil || dangle != nil }
 
     /// Paying out silk for a new strand right now.
     public var isLayingSilk: Bool { spot?.laying != nil }
@@ -269,7 +291,19 @@ public final class SpiderPet: Pet {
 
     public var webBounds: Rect? { web?.bounds }
     public var webComplete: Bool { web.map { $0.isComplete && !$0.held } ?? false }
-    public var hubPosition: Vec2? { web.map { $0.position($0.hub) } }
+    /// Where it rests: near the outer end of a middle spoke (it hangs below it).
+    public var hubPosition: Vec2? { web.map { $0.position(restNode($0)) } }
+
+    /// Room below a point on its display (for hanging and dropping).
+    private func roomBelow(_ p: Vec2) -> Double {
+        let bottom = displays.first { $0.contains(p) }?.minY ?? (p.y - 10 * bodyLength)
+        return p.y - bottom
+    }
+
+    private func restNode(_ web: WebSimulation) -> Int {
+        let nodes = web.layout.spokeNodes[web.layout.spokes / 2]
+        return nodes[max(0, nodes.count - 3)]
+    }
 
     public var selfTestReport: String {
         let w = web
@@ -302,6 +336,9 @@ public final class SpiderPet: Pet {
         defer {
             pose = makePose()
             frame &+= 1
+            if let t = layingThread { silkBounds = Rect.bounding([t.0, t.1])?.insetBy(-3) }
+            frameMove = position.distance(to: framePosition)
+            framePosition = position
             calmTime = isStill ? calmTime + dt : 0
         }
         guard !isPaused, dt > 0 else { return }
@@ -352,7 +389,10 @@ public final class SpiderPet: Pet {
         guard [.building, .waiting, .maintenance, .threat].contains(state) else { return }
         let destroyed = web.isDestroyed
         if destroyed { destructions.append(time) }
-        if destroyed || breaks.count >= tuning.sulkBreaks || standingOnBrokenStrand() {
+        // One flick breaks strands over a few frames: count the last half second.
+        recentBreaks += breaks.map { _ in time }
+        recentBreaks.removeAll { time - $0 > 0.5 }
+        if destroyed || recentBreaks.count >= tuning.sulkBreaks || standingOnBrokenStrand() {
             startSulk()
         } else if state == .waiting || state == .threat {
             nextMaintenance = min(nextMaintenance, time + rng.range(2, 5))
@@ -372,6 +412,23 @@ public final class SpiderPet: Pet {
         phaseTime += dt
         faceTime -= dt
         senseCursor(dt)
+        if var h = hang {
+            let L = bodyLength
+            if climbing {
+                h.depth = max(0, h.depth - 1.6 * L * dt)
+                if h.depth <= 0 {
+                    hang = nil
+                    climbing = false
+                    spot = Spot(from: h.node, to: h.node, t: 0, laying: nil)
+                } else {
+                    hang = h
+                }
+            } else {
+                let target = min(tuning.hangDepth * L, roomBelow(web?.position(h.node) ?? position) - 0.6 * L)
+                h.depth = min(max(target, 0), h.depth + 1.4 * L * dt)
+                hang = h
+            }
+        }
         switch state {
         case .walkToCorner, .relocate:
             if web == nil, plan.isEmpty { pickSite() }
@@ -413,7 +470,7 @@ public final class SpiderPet: Pet {
 
     private func makeWeb(at s: WebSite) {
         let R = tuning.webRadius * bodyLength
-        let layout = WebLayout.corner(inward: s.base.inward, radius: R, hubInset: tuning.hubInset * bodyLength, rng: &rng)
+        let layout = WebLayout.corner(inward: s.base.inward, radius: R, rng: &rng)
         site = s
         webSerial += 1
         webID = "web-\(webSerial)"
@@ -445,7 +502,7 @@ public final class SpiderPet: Pet {
             plan = travel(to: target) + [.lay(s)]
             appendChain(after: s, from: target)
             // A short breather before each new spoke.
-            if st.kind == .radial, target == web.hub, state == .building {
+            if st.kind == .radial, target == web.hub, state == .building, plan.count > 1 {
                 plan.insert(.pause(rng.range(0.2, 0.6) / buildSpeed), at: 0)
             }
             return
@@ -455,11 +512,12 @@ public final class SpiderPet: Pet {
             websBuilt += 1
             lastBuildDuration = buildStarted.map { time - $0 }
         }
-        if currentNode() == web.hub {
+        if currentNode() == restNode(web) {
             enter(.waiting)
             nextMaintenance = time + rng.range(20, 45)
         } else {
-            plan = travel(to: web.hub)
+            cruise = tuning.travelSpeed
+            plan = travel(to: restNode(web))
         }
     }
 
@@ -482,9 +540,10 @@ public final class SpiderPet: Pet {
 
     private func waitStep() {
         guard let web else { return }
-        guard plan.isEmpty else { return }
-        if currentNode() != web.hub {
-            plan = travel(to: web.hub)
+        guard plan.isEmpty, !climbing else { return }
+        if hang == nil, currentNode() != restNode(web) {
+            cruise = tuning.travelSpeed
+            plan = travel(to: restNode(web))
             return
         }
         if cursorDwell > tuning.threatDwell {
@@ -493,20 +552,28 @@ public final class SpiderPet: Pet {
             if let c = cursor { face(c.position, for: 3) }
             return
         }
-        guard time >= nextMaintenance else { return }
-        nextMaintenance = time + rng.range(25, 60)
-        if !web.toDo.isEmpty {
-            enter(.maintenance)
-        } else if rng.chance(0.55) {
-            // Checks on a spoke: out to the frame and back.
-            let ends = web.particles.indices.filter { i in
-                web.attached(i) && web.particles[i].design.distance(to: web.particles[web.hub].design) > 0.8 * tuning.webRadius * bodyLength
-                    && web.neighbours[i].contains(where: web.isWalkable)
+        if time >= nextMaintenance {
+            // Climbs back up before going anywhere.
+            if hang != nil { climbing = true; return }
+            nextMaintenance = time + rng.range(25, 60)
+            if !web.toDo.isEmpty {
+                enter(.maintenance)
+                return
             }
-            if let end = ends.randomElement(using: &rng) {
-                cruise = tuning.travelSpeed
-                plan = travel(to: end) + [.pause(rng.range(0.8, 2.0))]
+            if rng.chance(0.55) {
+                // Checks on a spoke: out toward its tip and back.
+                let ends = web.layout.spokeNodes.dropFirst().dropLast().compactMap { $0.last }.filter { web.attached($0) }
+                if let end = ends.randomElement(using: &rng) {
+                    cruise = tuning.travelSpeed
+                    plan = travel(to: end) + [.pause(rng.range(0.8, 2.0))]
+                    return
+                }
             }
+        }
+        // Lowers itself on a dragline and hangs below its resting spot.
+        if hang == nil, roomBelow(web.position(restNode(web))) > 0.8 * bodyLength {
+            hang = (restNode(web), 0)
+            swayPhase = 0
         }
     }
 
@@ -518,6 +585,10 @@ public final class SpiderPet: Pet {
         case 0:  // front legs up, facing the pointer
             if let c = cursor { face(c.position, for: 0.5) }
             guard phaseTime > phaseLength else { return }
+            if near, hang != nil {
+                climbing = true  // up the dragline first, then away
+                return
+            }
             if near {
                 // Off to the edge of the web, as far from the pointer as it can get.
                 let from = cursor?.position ?? position
@@ -538,7 +609,7 @@ public final class SpiderPet: Pet {
             if let c = cursor { face(c.position, for: 0.5) }
             if phaseTime > 3, cursorAway > 2.5 {
                 cruise = tuning.travelSpeed
-                plan = travel(to: web.hub)
+                plan = travel(to: restNode(web))
                 setPhase(3)
             }
         default:
@@ -550,6 +621,19 @@ public final class SpiderPet: Pet {
     }
 
     private func startSulk() {
+        if let h = hang, let web {
+            // Already on a dragline: it just drops further.
+            let top = web.position(h.node)
+            hang = nil
+            climbing = false
+            spot = nil
+            enter(.sulk)
+            dangle = (top, !relocateAfterSulk)
+            setPhase(1, length: 1.0)
+            dropFrom = position
+            plan = []
+            return
+        }
         enter(.sulk)
         setPhase(0, length: relocateAfterSulk ? 0.15 : rng.range(0.6, 1.0))
         plan = []
@@ -563,12 +647,14 @@ public final class SpiderPet: Pet {
             spot = nil
             plan = []
             dangle = (position, !relocateAfterSulk)
+            dropFrom = position
             setPhase(1, length: relocateAfterSulk ? 0.8 : 1.3)
         case 1:  // drop on a dragline (or just fall, if its window went away)
             guard let d = dangle else { return }
             let bottom = (displays.first { $0.contains(d.top) }?.minY ?? -1e9) + 0.8 * L
             let depth = min(2.4 * L, max(0, d.top.y - bottom))
-            position = Vec2(d.top.x, d.top.y - depth * GMath.easeInOut(min(1, phaseTime / phaseLength)))
+            let low = Vec2(d.top.x, d.top.y - depth)
+            position = Vec2.lerp(dropFrom, low, GMath.easeInOut(min(1, phaseTime / phaseLength)))
             if phaseTime > phaseLength { setPhase(2, length: rng.range(1.5, 2.5)) }
         case 2:  // dangle
             guard let d = dangle else { return }
@@ -626,6 +712,8 @@ public final class SpiderPet: Pet {
         spot = nil
         plan = []
         dangle = nil
+        hang = nil
+        climbing = false
         enter(.relocate)
     }
 
@@ -637,6 +725,8 @@ public final class SpiderPet: Pet {
         }
         spot = nil
         dangle = nil
+        hang = nil
+        climbing = false
         makeWeb(at: s)
         enter(.walkToCorner)
     }
@@ -670,8 +760,20 @@ public final class SpiderPet: Pet {
     }
 
     private func spotPoint(_ s: Spot) -> Vec2 {
+        Vec2.lerp(nodePoint(s.from), nodePoint(s.to), s.t)
+    }
+
+    /// Where the spider's body goes for a node of its web: on the node, but
+    /// kept a little off the walls so the whole body stays on screen while it
+    /// walks along the edge threads or sits in the corner.
+    private func nodePoint(_ i: Int) -> Vec2 {
         guard let web else { return position }
-        return Vec2.lerp(web.position(s.from), web.position(s.to), s.t)
+        var p = web.position(i)
+        let o = web.origin, n = web.base.inward, c = tuning.wallClearance * bodyLength
+        let dx = (p.x - o.x) * n.x, dy = (p.y - o.y) * n.y
+        if dx < c, dy > -c { p.x += n.x * (c - dx) }
+        if dy < c, dx > -c { p.y += n.y * (c - dy) }
+        return p
     }
 
     /// Where the spider faces when it has nowhere to go: a disturbance it
@@ -690,20 +792,20 @@ public final class SpiderPet: Pet {
             return []
         }
         var pts: [Vec2] = []
-        if let s = spot, s.from != s.to { pts.append(web.position(s.to)) }
+        if let s = spot, s.from != s.to { pts.append(nodePoint(s.to)) }
         var node = spot.map { $0.from == $0.to ? $0.from : $0.to }
         for (i, step) in plan.enumerated() {
             switch step {
             case .walk(let n):
                 if i == 0, let s = spot, s.from != s.to, s.to == n { continue }
-                pts.append(web.position(n)); node = n
+                pts.append(nodePoint(n)); node = n
             case .lay(let st):
                 if i == 0, let s = spot, s.laying == st { continue }
                 guard let here = node, web.strands[st].a == here || web.strands[st].b == here else { return pts }
                 let n = web.other(st, from: here)
-                pts.append(web.position(n)); node = n
+                pts.append(nodePoint(n)); node = n
             case .toNode(let n):
-                if pts.isEmpty { pts.append(web.position(n)) }
+                if pts.isEmpty { pts.append(nodePoint(n)) }
                 return pts
             case .toPoint(let p):
                 if pts.isEmpty { pts.append(p) }
@@ -746,6 +848,17 @@ public final class SpiderPet: Pet {
             loco.position = position
         }
         loco.position = position
+        if let hg = hang, let web {
+            // Hanging head-up below its node, swaying a little as the web moves.
+            loco.update(dt: h, target: nil, cruiseSpeed: 0, length: L, face: .pi / 2, waveGain: 0)
+            swayPhase += h
+            let anchor = web.position(hg.node)
+            let sway = sin(swayPhase * 1.7) * 0.06 * L * min(1, hg.depth / L) * exp(-0.35 * swayPhase)
+            spot = nil
+            position = Vec2(GMath.damp(position.x, anchor.x + sway, rate: 6, dt: h),
+                            anchor.y - hg.depth - 0.2 * L * min(1, hg.depth / L))
+            return
+        }
         if dangle != nil {
             loco.update(dt: h, target: nil, cruiseSpeed: 0, length: L, face: -.pi / 2, waveGain: 0)
             return
@@ -762,8 +875,9 @@ public final class SpiderPet: Pet {
         // target handed to locomotion lies in the carrot's direction, as far
         // away as the path still goes.
         var target: Vec2?
+        var remaining = 0.0
         if let c = carrot(ahead, distance: 0.45 * L) {
-            var remaining = 0.0, from = position
+            var from = position
             for p in ahead { remaining += from.distance(to: p); from = p }
             let d = c - position
             target = d.length > 1e-6 ? position + d.normalized() * remaining : c
@@ -780,8 +894,10 @@ public final class SpiderPet: Pet {
         // straight through nodes without stopping.
         var budget = loco.speed * h
         // Arrival at the very end: locomotion stops just short of it.
-        if ahead.count == 1, position.distance(to: ahead[0]) < 0.08 * L {
-            budget = max(budget, min(position.distance(to: ahead[0]), 0.8 * L * h))
+        // Locomotion stops just short of the end: creep the last bit (and
+        // through junctions that coincide, near a wall).
+        if remaining < 0.08 * L {
+            budget = max(budget, min(remaining, 0.8 * L * h) + 1e-6)
         }
         // The first pass runs even with no distance to spend, so a step that
         // is already complete (standing at its end) finishes.
@@ -828,7 +944,7 @@ public final class SpiderPet: Pet {
             case .toNode(let n):
                 guard let web else { plan.removeAll(); return }
                 spot = nil
-                if straight(toward: web.position(n), &budget) {
+                if straight(toward: nodePoint(n), &budget) {
                     spot = Spot(from: n, to: n, t: 0, laying: nil)
                     plan.removeFirst()
                 }
@@ -843,7 +959,13 @@ public final class SpiderPet: Pet {
     private func alongEdge(_ budget: inout Double) -> Bool {
         guard var s = spot else { return true }
         let a = spotPointEnd(s.from), b = spotPointEnd(s.to)
-        let len = max(a.distance(to: b), 0.01)
+        let len = a.distance(to: b)
+        if len < 0.05 {
+            s.t = 1
+            spot = s
+            position = b
+            return true
+        }
         let left = (1 - s.t) * len
         if budget >= left - 1e-4 {
             budget -= left
@@ -859,7 +981,7 @@ public final class SpiderPet: Pet {
         return false
     }
 
-    private func spotPointEnd(_ i: Int) -> Vec2 { web?.position(i) ?? position }
+    private func spotPointEnd(_ i: Int) -> Vec2 { nodePoint(i) }
 
     /// Walks straight toward `target` (off the web), using up `budget`. True on arrival.
     private func straight(toward target: Vec2, _ budget: inout Double) -> Bool {
@@ -880,7 +1002,7 @@ public final class SpiderPet: Pet {
     private func animate(_ dt: Double) {
         let L = bodyLength
         let resting = (state == .waiting || (state == .threat && phase == 2)) && plan.isEmpty && speed < 0.05 * L
-        legExtendTarget = dangle != nil ? 0.62 : (resting ? 0.8 : 1.0)
+        legExtendTarget = hang != nil ? 0.92 : (dangle != nil ? 0.78 : (resting ? 0.8 : 1.0))
         legExtend = GMath.damp(legExtend, legExtendTarget, rate: 4, dt: dt)
         // The abdomen follows the body's turns with a little lag.
         abdomenHeading = GMath.wrapAngle(abdomenHeading + GMath.wrapAngle(heading - abdomenHeading) * (1 - exp(-9 * dt)))
@@ -921,7 +1043,7 @@ public final class SpiderPet: Pet {
             if settleTimer <= 0 { gait.settle() }
         }
 
-        if dangle != nil {
+        if dangle != nil || hang != nil {
             gait.hold(feet: idealFeet(), dt: dt)
         } else {
             gait.update(dt: dt, ideal: idealFeet(), velocity: walkVelocity, length: L,
@@ -972,8 +1094,16 @@ public final class SpiderPet: Pet {
             // Knees bend up and outward, away from the body. Seen from above
             // a raised knee is foreshortened: it shows only part of its
             // sideways offset, so the legs radiate cleanly instead of crossing.
+            // The knee bends to one side of the hip-to-foot line: toward the
+            // front for the front pairs, toward the back for the back pairs.
+            // The side only changes when the leg clearly calls for it, so a
+            // knee never flips back and forth (the old "glitch").
             let side = i < 4 ? 1.0 : -1.0
-            let hint = (a - c).normalized() + h.perpendicular * (0.5 * side)
+            let d = (leg.foot - a).normalized(or: h)
+            let prefer = h * [1.0, 0.7, -0.7, -1.0][k] + h.perpendicular * (0.25 * side)
+            let v = d.perpendicular.dot(prefer)
+            if abs(v) > 0.3 { kneeSide[i] = v > 0 ? 1 : -1 }
+            let hint = d.perpendicular * kneeSide[i]
             let reach = SpiderPlan.footReach[k] * L
             let full = LimbIK.joint(root: a, end: leg.foot, upper: SpiderPlan.upper * reach, lower: SpiderPlan.lower * reach, bendHint: hint)
             let line = leg.foot - a
@@ -1000,6 +1130,9 @@ public final class SpiderPet: Pet {
         }
         var threads: [(Vec2, Vec2)] = []
         if let d = dangle, d.thread { threads.append((d.top, spinnerets)) }
+        if let hg = hang, hg.depth > 0.05 * L, let web {
+            threads.append((web.position(hg.node), c + h * (SpiderPlan.cephRx * L * 0.8)))
+        }
         return SpiderPose(length: L, position: position, heading: h, cephCenter: c,
                           cephRadii: Vec2(SpiderPlan.cephRx * L, SpiderPlan.cephRy * L),
                           abdomenCenter: abdomen, abdomenAxis: Vec2.fromAngle(abdomenHeading),
@@ -1009,38 +1142,34 @@ public final class SpiderPet: Pet {
 
     // MARK: Layers
 
+    /// The web (and the spider on it) hang in their screen corner over
+    /// whatever window covers that corner, so they are always visible there:
+    /// drawn directly above the frontmost window at the corner (a maximised
+    /// window included), behind any window in front of that one.
     private func drawLayer(for base: WebBase) -> DrawLayer {
         guard windowsOn, let scene else { return .top }
         switch base.kind {
         case .screen(let c):
-            return desktopLayer(at: c + base.inward * (tuning.hubInset * bodyLength), scene)
+            return layer(above: c + base.inward * 4, scene)
         case .window(let id):
             guard let i = scene.index(of: id) else { return .desktop }
             return i == 0 ? .top : .above(id)
         }
     }
 
-    /// The desktop, for a spider: a maximised or full-screen window (a
-    /// "wall") counts as the wall it lives on, so it is drawn on top of
-    /// that window; other windows in front still cover it.
-    private func desktopLayer(at p: Vec2, _ scene: DesktopScene) -> DrawLayer {
-        if let wall = scene.windows.first(where: { scene.walls.contains($0.id) && $0.frame.contains(p) }),
-           let i = scene.index(of: wall.id) {
-            return i == 0 ? .top : .above(wall.id)
+    private func layer(above p: Vec2, _ scene: DesktopScene) -> DrawLayer {
+        guard let w = scene.windows.first(where: { $0.frame.contains(p) }), let i = scene.index(of: w.id) else {
+            return scene.windows.isEmpty ? .top : .desktop
         }
-        return scene.windows.isEmpty ? .top : .desktop
+        return i == 0 ? .top : .above(w.id)
     }
 
+    /// Once it has picked its corner, the spider shares the web's place in
+    /// the window stack (no flipping between layers on the way there).
     private var spiderLayer: DrawLayer {
         guard windowsOn, let scene else { return .top }
-        if let site {
-            if let id = site.base.windowID, spot == nil, dangle == nil,
-               !(scene.window(id)?.frame.contains(position) ?? false) {
-                return desktopLayer(at: position, scene)
-            }
-            return drawLayer(for: site.base)
-        }
-        return desktopLayer(at: position, scene)
+        if let site { return drawLayer(for: site.base) }
+        return layer(above: position, scene)
     }
 
     // MARK: Tools
@@ -1060,8 +1189,9 @@ public final class SpiderPet: Pet {
         web.release()
         websBuilt += 1
         plan = []
-        spot = Spot(from: web.hub, to: web.hub, t: 0, laying: nil)
-        position = web.position(web.hub)
+        let rest = restNode(web)
+        spot = Spot(from: rest, to: rest, t: 0, laying: nil)
+        position = nodePoint(rest)
         heading = -.pi / 2
         gait = SpiderGait(feet: idealFeet())
         enter(.waiting)

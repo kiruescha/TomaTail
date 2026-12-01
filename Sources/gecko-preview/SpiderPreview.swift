@@ -150,24 +150,33 @@ func renderSpiderPreviews(to dir: URL) {
              dir.appendingPathComponent(name))
     }
 
-    // 3. Torn: a fast flick through the finished web, then a second later.
-    let hub = builder.hubPosition ?? area.center
+    // 3. A slow poke (ripple) and then a fast cut (tear), as frame sequences.
     let L = builder.bodyLength
+    let o = builder.site!.origin, n = builder.site!.base.inward, R = builder.tuning.webRadius * L
+    func atWeb(_ u: Double, _ v: Double) -> Vec2 { o + Vec2(n.x * u * R, n.y * v * R) }
+    var poke: [[PetLayer]] = []
+    let p0 = atWeb(0.6, 0.15), p1 = atWeb(0.4, 0.42)
+    run(builder, seconds: 0.4, cursor: { t in CursorInput(position: Vec2.lerp(p0, p1, min(1, t / 0.4))) })
+    poke.append(snapshot(builder.layers))
+    for _ in 0..<5 {
+        run(builder, seconds: 0.2)
+        poke.append(snapshot(builder.layers))
+    }
     var torn: [[PetLayer]] = []
-    let a = hub + Vec2(-3.2 * L, 1.2 * L), b = hub + Vec2(3.2 * L, -1.0 * L)
-    run(builder, seconds: 0.25, cursor: { t in
-        CursorInput(position: Vec2.lerp(a, b, min(1, t / 0.1)), velocity: (b - a) / 0.1)
-    })
+    let a = atWeb(0.95, 0.1), b = atWeb(0.1, 0.95)
+    run(builder, seconds: 0.25, cursor: { t in CursorInput(position: Vec2.lerp(a, b, min(1, t / 0.1))) })
     torn.append(snapshot(builder.layers))
-    run(builder, seconds: 1.2)
-    torn.append(snapshot(builder.layers))
-    run(builder, seconds: 1.6)
-    torn.append(snapshot(builder.layers))
-    save(ImageExport.render(area: Rect(x: 0, y: 0, width: area.width * 3, height: area.height), scale: 1.4, background: spLight) { canvas in
-        for (i, layers) in torn.enumerated() {
-            paintLayers(layers, on: canvas, shift: Vec2(Double(i) * area.width - area.minX, -area.minY))
-        }
-    }, dir.appendingPathComponent("web-torn.png"))
+    for _ in 0..<5 {
+        run(builder, seconds: 0.4)
+        torn.append(snapshot(builder.layers))
+    }
+    for (name, frames) in [("web-poke.png", poke), ("web-torn.png", torn)] {
+        save(ImageExport.render(area: Rect(x: 0, y: 0, width: area.width * 3, height: area.height * 2), scale: 1.2, background: spLight) { canvas in
+            for (i, layers) in frames.enumerated() {
+                paintLayers(layers, on: canvas, shift: Vec2(Double(i % 3) * area.width - area.minX, Double(1 - i / 3) * area.height - area.minY))
+            }
+        }, dir.appendingPathComponent(name))
+    }
     print("after the cut: \(builder.state.rawValue), \(builder.web?.toDo.count ?? 0) strands to repair")
 
     // 4. Close-ups of the spider in each state.
@@ -186,20 +195,17 @@ func renderSpiderPreviews(to dir: URL) {
     let wp = sitter.currentPose
     save(ImageExport.render(area: wp.bounds, scale: 6, background: spLight) { SpiderPainter().paint(wp, on: $0) },
          dir.appendingPathComponent("closeup-waiting.png"))
-    let hubP = sitter.hubPosition!
-    run(sitter, seconds: 1.0, cursor: { t in CursorInput(position: hubP + Vec2(0.4 * L, -1.0 * L) + Vec2(sin(t * 5), 0), stillTime: 0) })
+    run(sitter, seconds: 1.0, cursor: { t in CursorInput(position: sitter.position + Vec2(0.4 * L, -1.0 * L) + Vec2(sin(t * 5), 0), stillTime: 0) })
     closeups.append((sitter.currentPose, sitter.state.rawValue))
-    run(sitter, seconds: 2.2, cursor: { _ in CursorInput(position: hubP + Vec2(0.4 * L, -1.0 * L), stillTime: 1) })
+    run(sitter, seconds: 2.6, cursor: { _ in CursorInput(position: sitter.position + Vec2(0.4 * L, -1.0 * L), stillTime: 1) })
     closeups.append((sitter.currentPose, sitter.state.rawValue))
     let sulker = SpiderPet(length: L0, displays: [desk], start: desk.center, seed: 9)
     run(sulker, seconds: 0.1)
     sulker.finishWebInstantly()
     run(sulker, seconds: 0.5)
-    let h2 = sulker.hubPosition!
-    run(sulker, seconds: 0.2, cursor: { t in
-        let p = Vec2.lerp(h2 + Vec2(-3 * L, 0.3 * L), h2 + Vec2(3 * L, -0.1 * L), min(1, t / 0.08))
-        return CursorInput(position: p, velocity: Vec2(75 * L, 0))
-    })
+    let so = sulker.site!.origin, sn = sulker.site!.base.inward
+    let c0 = so + Vec2(sn.x * 0.95 * R, sn.y * 0.1 * R), c1 = so + Vec2(sn.x * 0.1 * R, sn.y * 0.95 * R)
+    run(sulker, seconds: 0.2, cursor: { t in CursorInput(position: Vec2.lerp(c0, c1, min(1, t / 0.08))) })
     run(sulker, seconds: 2.0)
     closeups.append((sulker.currentPose, sulker.state.rawValue))
     let painter = SpiderPainter()
@@ -213,34 +219,32 @@ func renderSpiderPreviews(to dir: URL) {
     }, dir.appendingPathComponent("states.png"))
     print("close-ups: " + closeups.map(\.1).joined(separator: ", "))
 
-    // 5. A web in a window's corner; the window closes.
-    let win = SceneWindow(id: 1, frame: Rect(x: 300, y: 150, width: 1000, height: 700))
-    let busy = DesktopScene(windows: [win, SceneWindow(id: 2, frame: Rect(x: 0, y: 0, width: 1600, height: 1000))])
-    // Screen corners are all covered by window 2 (a wall-like window behind), so it picks window 1 or 2's corner.
-    let inWindow = SpiderPet(length: L0, displays: [desk], start: desk.center, seed: 4)
-    let scene1 = DesktopScene(windows: [win, SceneWindow(id: 3, frame: Rect(x: 0, y: 820, width: 1600, height: 180)),
-                                        SceneWindow(id: 4, frame: Rect(x: 0, y: 0, width: 1600, height: 140))])
-    _ = busy
-    run(inWindow, seconds: 0.1, scene: scene1)
-    inWindow.finishWebInstantly()
-    run(inWindow, seconds: 2, scene: scene1)
-    var frames: [[PetLayer]] = [snapshot(inWindow.layers)]
-    print("window web at: \(inWindow.site?.key ?? "?")")
-    let gone = DesktopScene(windows: Array(scene1.windows.dropFirst()))
-    run(inWindow, seconds: 1.3, scene: gone)
-    frames.append(snapshot(inWindow.layers))
-    run(inWindow, seconds: 1.0, scene: gone)
-    frames.append(snapshot(inWindow.layers))
-    save(ImageExport.render(area: Rect(x: 0, y: 0, width: desk.width * 3, height: desk.height), scale: 0.45, background: RGBA(0.80, 0.84, 0.88)) { canvas in
-        for (i, layers) in frames.enumerated() {
-            let d = Vec2(Double(i) * desk.width, 0)
-            if i == 0 {
-                var p = GPath.polyline([win.frame.origin, Vec2(win.frame.maxX, win.frame.minY), Vec2(win.frame.maxX, win.frame.maxY), Vec2(win.frame.minX, win.frame.maxY)])
-                p.close()
-                canvas.fill(p.translated(by: d), color: RGBA(0.35, 0.37, 0.42))
-            }
-            paintLayers(layers, on: canvas, shift: d)
+    // 5. The top-left corner of a screen with a maximised window and the menu
+    //    bar: the web starts right at the corner under the menu bar, on top
+    //    of the window.
+    let screen = Rect(x: 0, y: 0, width: 1440, height: 900)
+    let visible = Rect(x: 0, y: 0, width: 1440, height: 876)  // below a 24 pt menu bar
+    let maxed = SceneWindow(id: 1, frame: visible)
+    let scene = DesktopScene(windows: [maxed], walls: [1])
+    let topLeft = SpiderPet(length: 80, displays: [visible], start: visible.center, seed: 6)
+    for _ in 0..<6 { topLeft.update(dt: 1.0 / 60, context: PetContext(scene: scene, displays: [visible])) }
+    topLeft.finishWebInstantly()
+    for _ in 0..<(60 * 4) { topLeft.update(dt: 1.0 / 60, context: PetContext(scene: scene, displays: [visible])) }
+    let shot = snapshot(topLeft.layers)
+    print("top-left: web at \(topLeft.site?.key ?? "?"), layers \(topLeft.layers.map { "\($0.drawLayer)" })")
+    let view = Rect(x: 0, y: 900 - 420, width: 560, height: 420)
+    save(ImageExport.render(area: view, scale: 2, background: RGBA(0.12, 0.13, 0.15)) { canvas in
+        func box(_ r: Rect, _ c: RGBA) {
+            var p = GPath.polyline([r.origin, Vec2(r.maxX, r.minY), Vec2(r.maxX, r.maxY), Vec2(r.minX, r.maxY)]); p.close()
+            canvas.fill(p, color: c)
         }
-    }, dir.appendingPathComponent("window-web.png"))
-    print("after the window closed: \(inWindow.state.rawValue)")
+        box(Rect(x: 0, y: 876, width: 1440, height: 24), RGBA(0.05, 0.05, 0.07))          // menu bar
+        box(Rect(x: 0, y: 0, width: 1440, height: 876), RGBA(0.16, 0.17, 0.19))            // the maximised window
+        box(Rect(x: 0, y: 820, width: 1440, height: 56), RGBA(0.22, 0.23, 0.26))           // its toolbar
+        for (i, c) in [RGBA(1, 0.37, 0.34), RGBA(1, 0.74, 0.18), RGBA(0.16, 0.79, 0.25)].enumerated() {
+            canvas.fill(.circle(Vec2(22 + Double(i) * 20, 848), 6), color: c)
+        }
+        paintLayers(shot, on: canvas)
+    }, dir.appendingPathComponent("top-left-maximised.png"))
+    _ = screen
 }

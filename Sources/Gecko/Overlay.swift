@@ -100,6 +100,12 @@ final class OverlayController {
     /// layer id → display → window.
     private var windows: [String: [CGDirectDisplayID: OverlayWindow]] = [:]
     private(set) var isVisible = true
+    /// Diagnostics (self-test): windows made, frame changes, re-placements in the stack.
+    private(set) var created = 0
+    private(set) var resized = 0
+    private(set) var resizedByLayer: [String: Int] = [:]
+    private(set) var moved = 0
+    private(set) var placements = 0
 
     func setVisible(_ visible: Bool) {
         isVisible = visible
@@ -177,7 +183,13 @@ final class OverlayController {
                 let moved = window.frame != frame
                 window.petView.paint = layer.paint
                 window.petView.worldOrigin = Vec2(frame.origin)
-                if moved { window.setFrame(frame, display: false) }
+                if moved {
+                    if window.frame.size != frame.size {
+                        resized += 1
+                        resizedByLayer[layer.id.hasPrefix("web") ? "web" : layer.id, default: 0] += 1
+                    } else { self.moved += 1 }
+                    window.setFrame(frame, display: false)
+                }
                 if moved || layer.kind == .moving || window.drawnVersion != layer.version {
                     window.petView.needsDisplay = true
                     window.drawnVersion = layer.version
@@ -205,6 +217,7 @@ final class OverlayController {
     }
 
     private func place(_ w: OverlayWindow, _ p: Placement) {
+        placements += 1
         switch p {
         case .floating:
             w.level = .floating
@@ -291,18 +304,28 @@ final class OverlayController {
     /// grid; the drawing is offset by the exact origin so motion stays smooth.
     static func windowFrame(current: CGRect, needed: CGRect, screen: CGRect) -> CGRect {
         let slack: CGFloat = 24, grid: CGFloat = 32
-        if current.contains(needed), current.width <= needed.width + 3 * slack + grid,
-           current.height <= needed.height + 3 * slack + grid {
+        if current.contains(needed), current.width <= 2.5 * (needed.width + 2 * slack) + grid,
+           current.height <= 2.5 * (needed.height + 2 * slack) + grid {
             return current
         }
-        let w = ((needed.width + 2 * slack) / grid).rounded(.up) * grid
-        let h = ((needed.height + 2 * slack) / grid).rounded(.up) * grid
-        let f = CGRect(x: (needed.midX - w / 2).rounded(), y: (needed.midY - h / 2).rounded(), width: w, height: h)
+        // Resizing reallocates the backing store and can show as a one-frame
+        // flicker, so a window only grows (and is otherwise just moved),
+        // shrinking only when it has become far too big.
+        var w = ((needed.width + 2 * slack) / grid).rounded(.up) * grid
+        var h = ((needed.height + 2 * slack) / grid).rounded(.up) * grid
+        if current.width >= w, current.width <= 2.5 * w { w = current.width }
+        if current.height >= h, current.height <= 2.5 * h { h = current.height }
+        var f = CGRect(x: (needed.midX - w / 2).rounded(), y: (needed.midY - h / 2).rounded(), width: w, height: h)
+        // Slide it inside the display rather than clipping it (a clipped
+        // window would change size again as soon as the drawing moves).
+        if w <= screen.width { f.origin.x = min(max(f.minX, screen.minX), screen.maxX - w) }
+        if h <= screen.height { f.origin.y = min(max(f.minY, screen.minY), screen.maxY - h) }
         return f.intersection(screen)
     }
 
     private func makeWindow(_ layer: String, _ display: CGDirectDisplayID) -> OverlayWindow {
         let w = OverlayWindow()
+        created += 1
         windows[layer, default: [:]][display] = w
         return w
     }

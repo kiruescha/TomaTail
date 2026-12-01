@@ -17,49 +17,48 @@ public enum CornerFinder {
         return Rect(x: inward.x > 0 ? origin.x : origin.x - s, y: inward.y > 0 ? origin.y : origin.y - s, width: s, height: s)
     }
 
-    /// Candidate sites, best first:
-    /// 1. free screen corners (no window over the web's footprint), top corners first, nearer ones first;
-    /// 2. top corners of big windows (visible, nothing in front over the footprint), front windows first;
-    /// 3. any screen corner (the web will be behind windows).
+    /// Candidate sites, best first: screen corners (of the visible frame,
+    /// right under the menu bar), the top-left one first, then top-right,
+    /// bottom-left, bottom-right; the display under `near` before the others.
+    /// The web is drawn over whatever window covers its corner, so covered
+    /// corners are fine. `scene` is only used to skip nothing for now; kept
+    /// for window corners (`windowSites`).
     public static func sites(displays: [Rect], scene: DesktopScene?, radius R: Double, near p: Vec2,
                              excluding: Set<String> = [], rng: inout SeededRandom) -> [WebSite] {
-        let windows = scene?.windows ?? []
-        var free: [(WebSite, Double)] = [], covered: [(WebSite, Double)] = []
-        for d in displays where d.width > 2.2 * R && d.height > 2.0 * R {
-            let corners: [(Vec2, Vec2)] = [
-                (Vec2(d.minX, d.maxY), Vec2(1, -1)), (Vec2(d.maxX, d.maxY), Vec2(-1, -1)),
-                (Vec2(d.minX, d.minY), Vec2(1, 1)), (Vec2(d.maxX, d.minY), Vec2(-1, 1)),
+        var out: [(WebSite, Double)] = []
+        for d in displays where d.width > 1.2 * R && d.height > 1.2 * R {
+            let corners: [(Vec2, Vec2, Double)] = [
+                (Vec2(d.minX, d.maxY), Vec2(1, -1), 0), (Vec2(d.maxX, d.maxY), Vec2(-1, -1), 1),
+                (Vec2(d.minX, d.minY), Vec2(1, 1), 2), (Vec2(d.maxX, d.minY), Vec2(-1, 1), 3),
             ]
-            for (c, inward) in corners {
+            let here = d.contains(p) ? 0.0 : 10.0
+            for (c, inward, rank) in corners {
                 let key = "screen \(Int(c.x)),\(Int(c.y))"
                 guard !excluding.contains(key) else { continue }
-                let box = footprint(origin: c, inward: inward, radius: R)
-                // Top corners first (webs hang), then nearer ones, with a little randomness.
-                let score = (inward.y < 0 ? 0 : 1.2) + c.distance(to: p) / max(d.width, d.height) + rng.range(0, 0.5)
-                let site = WebSite(base: WebBase(.screen(corner: c), inward: inward), origin: c, key: key)
-                // A maximised window (a wall) counts as the desktop: the web goes on it.
-                if windows.contains(where: { !(scene?.walls.contains($0.id) ?? false) && $0.frame.intersection(box) != nil }) {
-                    covered.append((site, score))
-                } else {
-                    free.append((site, score))
-                }
+                out.append((WebSite(base: WebBase(.screen(corner: c), inward: inward), origin: c, key: key), here + rank))
             }
         }
-        var inWindows: [(WebSite, Double)] = []
+        if out.isEmpty, let s = windowSites(scene: scene, displays: displays, radius: R, excluding: excluding).first {
+            return [s]
+        }
+        return out.sorted { $0.1 < $1.1 }.map(\.0)
+    }
+
+    /// Top corners of big windows, front windows first (unused by default).
+    public static func windowSites(scene: DesktopScene?, displays: [Rect], radius R: Double, excluding: Set<String>) -> [WebSite] {
+        let windows = scene?.windows ?? []
+        var out: [WebSite] = []
         for (i, w) in windows.enumerated() where w.frame.width > 1.6 * R && w.frame.height > 1.4 * R + WebBase.titleBar {
             for inward in [Vec2(1, -1), Vec2(-1, -1)] {
                 let key = "window \(w.id) \(inward.x > 0 ? "left" : "right")"
                 guard !excluding.contains(key) else { continue }
                 let c = WebBase.corner(of: w.frame, inward: inward)
                 let box = footprint(origin: c, inward: inward, radius: R)
-                // Must be on a display and not hidden by a window in front.
                 guard displays.contains(where: { $0.insetBy(-2).containsRect(box) }),
                       !windows.prefix(i).contains(where: { $0.frame.intersection(box) != nil }) else { continue }
-                let site = WebSite(base: WebBase(.window(w.id), inward: inward), origin: c, key: key)
-                inWindows.append((site, Double(i) + c.distance(to: p) / 2000 + rng.range(0, 0.3)))
+                out.append(WebSite(base: WebBase(.window(w.id), inward: inward), origin: c, key: key))
             }
         }
-        func ordered(_ a: [(WebSite, Double)]) -> [WebSite] { a.sorted { $0.1 < $1.1 }.map(\.0) }
-        return ordered(free) + ordered(inWindows) + ordered(covered)
+        return out
     }
 }

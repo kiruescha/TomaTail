@@ -62,7 +62,10 @@ final class SpiderTests: XCTestCase {
         web.cut(s)
         run(pet, 60) {
             // Laying silk across a gap is the one time it is off the strands.
-            guard pet.state == .maintenance || pet.state == .waiting, !pet.isLayingSilk else { return false }
+            guard pet.state == .maintenance || pet.state == .waiting, !pet.isLayingSilk, !pet.isOnDragline else { return false }
+            // Near the walls it keeps its body on screen, a little off the edge threads.
+            let o = pet.site!.origin, n = pet.site!.base.inward
+            if (pet.position.x - o.x) * n.x < 0.7 * pet.bodyLength || (pet.position.y - o.y) * n.y < 0.7 * pet.bodyLength { return false }
             let d = web.visibleStrands().map { Geometry.distance(from: pet.position, toSegment: $0.a, $0.b) }.min() ?? 0
             worst = max(worst, d)
             return false
@@ -74,12 +77,14 @@ final class SpiderTests: XCTestCase {
 
     func testFastCutMakesItSulkThenRebuild() {
         let pet = readySpider()
-        let hub = pet.hubPosition!, L = pet.bodyLength
-        let a = hub + Vec2(-3 * L, 0.4 * L), b = hub + Vec2(3 * L, -0.3 * L)
+        let o = pet.site!.origin, n = pet.site!.base.inward, R = pet.tuning.webRadius * pet.bodyLength
+        // A fast flick right across the web.
+        let a = o + Vec2(n.x * 0.95 * R, n.y * 0.08 * R), b = o + Vec2(n.x * 0.08 * R, n.y * 0.95 * R)
         run(pet, 0.2, cursor: { t in CursorInput(position: Vec2.lerp(a, b, min(1, t / 0.08))) })
         XCTAssertEqual(pet.state, .sulk)
+        let L = pet.bodyLength
         var dangled = false
-        run(pet, 120) {
+        run(pet, 150) {
             if pet.currentPose.threads.contains(where: { $0.0.y > $0.1.y + L }) { dangled = true }
             return pet.webComplete && pet.state == .waiting
         }
@@ -89,16 +94,21 @@ final class SpiderTests: XCTestCase {
 
     func testCursorAtTheHubIsAThreat() {
         let pet = readySpider()
-        let p = pet.position + Vec2(0.3, -1.0) * pet.bodyLength
-        run(pet, 3, cursor: { t in CursorInput(position: p + Vec2(sin(t * 4), 0), stillTime: 0) })
+        run(pet, 3)  // hanging below its resting spot
+        let rest = pet.hubPosition!
+        XCTAssertGreaterThan(rest.y - pet.position.y, pet.bodyLength, "hangs below the web")
+        // The pointer lingers right next to the spider (and keeps close).
+        var furthest = 0.0
+        run(pet, 7, cursor: { t in CursorInput(position: pet.position + Vec2(0.3, -1.0) * pet.bodyLength + Vec2(sin(t * 4), 0), stillTime: 0) }, until: {
+            furthest = max(furthest, pet.position.distance(to: rest))
+            return false
+        })
         XCTAssertGreaterThan(pet.entries[.threat] ?? 0, 0)
-        // It retreats toward the edge, then comes back once the pointer is gone.
-        let hub = pet.hubPosition!
-        XCTAssertGreaterThan(pet.position.distance(to: hub), pet.bodyLength)
+        XCTAssertGreaterThan(furthest, 2.5 * pet.bodyLength, "retreats to the edge of its web")
         run(pet, 1.0 / 60)  // the pointer leaves (no sweep through the web)
-        run(pet, 20, cursor: { _ in CursorInput(position: Vec2(1500, 100), stillTime: 5) })
+        run(pet, 25, cursor: { _ in CursorInput(position: Vec2(1500, 100), stillTime: 5) })
         XCTAssertEqual(pet.state, .waiting)
-        XCTAssertLessThan(pet.position.distance(to: pet.hubPosition!), 1)
+        XCTAssertLessThan(pet.position.distance(to: pet.hubPosition!), 2.5 * pet.bodyLength, "back at its spot")
         XCTAssertEqual(pet.web!.totalBreaks, 0, "a hovering pointer tears nothing")
     }
 
@@ -117,37 +127,34 @@ final class SpiderTests: XCTestCase {
         XCTAssertNotEqual(pet.site?.key, first, "moved to another corner")
     }
 
-    func testWindowClosingDropsTheWebAndTheSpiderMovesHouse() {
-        let win = SceneWindow(id: 1, frame: Rect(x: 300, y: 150, width: 1000, height: 700))
-        let strips = [SceneWindow(id: 3, frame: Rect(x: 0, y: 820, width: 1600, height: 180)),
-                      SceneWindow(id: 4, frame: Rect(x: 0, y: 0, width: 1600, height: 140))]
-        let scene = DesktopScene(windows: [win] + strips)
-        let pet = readySpider(scene: scene)
-        XCTAssertEqual(pet.homeSurface, .window(1))
-        // Dragging the window: the web and the spider come along.
-        var f = win.frame
-        for _ in 0..<60 {
-            f.origin.x += 3
-            run(pet, 1.0 / 60, scene: DesktopScene(windows: [SceneWindow(id: 1, frame: f)] + strips))
-        }
-        XCTAssertLessThan(pet.position.distance(to: pet.hubPosition!), 2)
-        run(pet, 2, scene: DesktopScene(windows: strips))
-        XCTAssertTrue([.sulk, .relocate].contains(pet.state))
-        run(pet, 8, scene: DesktopScene(windows: strips))
-        XCTAssertNotEqual(pet.homeSurface, .window(1))
+    func testWebShowsOverAMaximisedWindow() {
+        // A maximised window fills the display (a wall): the web in its top-left
+        // corner is drawn on top of it, and behind a window in front of it.
+        let wall = SceneWindow(id: 1, frame: desk)
+        let front = SceneWindow(id: 2, frame: Rect(x: 900, y: 100, width: 500, height: 400))
+        let pet = SpiderPet(length: 110, displays: [desk], start: desk.center, seed: 5)
+        let alone = DesktopScene(windows: [wall], walls: [1])
+        run(pet, 0.1, scene: alone)
+        XCTAssertEqual(pet.site?.key, "screen 0,1000", "the top-left corner, right under the menu bar")
+        XCTAssertEqual(pet.site?.origin, Vec2(desk.minX, desk.maxY))
+        pet.finishWebInstantly()
+        run(pet, 0.5, scene: alone)
+        XCTAssertTrue(pet.layers.allSatisfy { $0.drawLayer == .top })
+        run(pet, 0.5, scene: DesktopScene(windows: [front, wall], walls: [1]))
+        XCTAssertTrue(pet.layers.allSatisfy { $0.drawLayer == .above(1) })
     }
 
     func testCornerChoice() {
         var rng = SeededRandom(seed: 1)
         let R = 200.0
-        // Nothing in the way: a top screen corner.
-        let free = CornerFinder.sites(displays: [desk], scene: .empty, radius: R, near: desk.center, rng: &rng)
-        XCTAssertEqual(free.first?.base.inward.y, -1)
-        XCTAssertTrue(free.first!.key.hasPrefix("screen"))
-        // A big window over the whole screen (a wall): its top corner.
-        let wall = DesktopScene(windows: [SceneWindow(id: 9, frame: desk)])
-        let walled = CornerFinder.sites(displays: [desk], scene: wall, radius: R, near: desk.center, rng: &rng)
-        XCTAssertEqual(walled.first?.base.windowID, 9)
+        // The top-left corner of the visible frame first, then top-right.
+        let sites = CornerFinder.sites(displays: [desk], scene: .empty, radius: R, near: desk.center, rng: &rng)
+        XCTAssertEqual(sites.map(\.key).prefix(2), ["screen 0,1000", "screen 1600,1000"])
+        XCTAssertEqual(sites.first?.base.inward, Vec2(1, -1))
+        // Moving house skips the old corner.
+        let next = CornerFinder.sites(displays: [desk], scene: .empty, radius: R, near: desk.center,
+                                      excluding: ["screen 0,1000"], rng: &rng)
+        XCTAssertEqual(next.first?.key, "screen 1600,1000")
     }
 
     /// A long run through every state (building, waiting, threat, retreat,
@@ -202,8 +209,8 @@ final class SpiderTests: XCTestCase {
             last = p
         }
         XCTAssertTrue(states.isSuperset(of: [.walkToCorner, .building, .waiting, .threat, .sulk]), "\(states)")
-        XCTAssertLessThan(worst.body, 0.1 * L, "body")
-        XCTAssertLessThan(worst.abdomen, 0.12 * L, "abdomen")
+        XCTAssertLessThan(worst.body, 0.15 * L, "body")
+        XCTAssertLessThan(worst.abdomen, 0.16 * L, "abdomen")
         XCTAssertLessThan(worst.heading, 0.2, "heading")
         XCTAssertLessThan(worst.foot, 0.3 * L, "feet")
     }

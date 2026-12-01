@@ -52,51 +52,73 @@ public struct CursorSweep: Sendable, Equatable {
     public var speed: Double { dt > 0 ? from.distance(to: to) / dt : 0 }
 }
 
-/// An orb web as a Verlet cloth: particles joined by distance constraints
-/// (strands). Pure Swift, no AppKit.
+/// A corner web as a soft body: particles joined by strands, solved with
+/// XPBD (extended position-based dynamics) at a fixed 120 Hz, drawn from
+/// positions interpolated between steps so motion never depends on the
+/// frame rate. Pure Swift, no AppKit.
 ///
-/// x_new = x + (x − x_prev)·d + g·dt², then a few relaxation passes pull
-/// every intact strand back toward its rest length. A strand snaps when it
-/// is stretched past `maxStrain`, or when a fast pointer cuts across it.
-/// Particles left without strands fade out; pieces no longer attached to any
-/// anchor fall and fade. Anchors are pinned to the base (a screen corner or
-/// a window corner) and follow it every step; when the window goes away they
-/// let go and the web collapses.
+/// - Strands are distance constraints with very low compliance (spokes and
+///   edge threads stiffer than capture threads), so silk never stretches
+///   like rubber.
+/// - An intact web keeps its built shape (its pre-tension): every particle is
+///   drawn back to its designed spot by a soft, near critically damped pull.
+///   A poke ripples and settles in well under a second without buzzing, a
+///   window web trails its window with a damped lag, and a web left alone is
+///   pixel-still (it snaps to rest and sleeps). Gravity acts only on damaged
+///   or loose silk, so the scallops' sag is the built shape, not droop.
+/// - A strand snaps when a fast pointer crosses it, or when it would have to
+///   correct too much in one step (a window yanked away). Broken ends recoil
+///   a little, then hang and swing gently; pieces cut off from every anchor
+///   fall and fade.
+/// - Anchors (the corner, the edge threads) are pinned to the base and follow
+///   it, interpolated across the frame. When the base window goes away they
+///   let go and the web falls and fades.
 ///
 /// While the spider is building, the web is `held`: every particle sits at
-/// its designed spot (moving rigidly with the base), so a half-built web
-/// doesn't sag. It is released when the build is done, or when anything tears it.
+/// its designed spot (moving rigidly with the base). It is released when the
+/// build is done, or when anything tears it.
 public final class WebSimulation {
     public struct Tuning: Sendable {
-        /// Velocity kept per step (the d in the Verlet update).
-        public var damping = 0.98
-        /// Downward pull, points/s². Small: a web is light.
-        public var gravity = 140.0
-        public var relaxationPasses = 4
-        /// A strand snaps when stretched this much past its rest length (fraction).
+        /// Fixed simulation step.
+        public var stepRate = 120.0
+        public var iterations = 12
+        /// XPBD compliance (m/N-like units, scaled to points): stiff spokes, softer capture threads.
+        public var spokeCompliance = 2e-7
+        public var captureCompliance = 2e-5
+        /// Time constant of the pull back to the built shape (s), and velocity
+        /// damping per second, together close to critical damping.
+        public var shapeTime = 0.11
+        public var damping = 16.0
+        /// Damping and gravity for damaged or loose silk (it swings, then hangs).
+        public var looseDamping = 1.6
+        public var gravity = 320.0
+        /// A strand snaps when stretched this much past its length (fraction)…
         public var maxStrain = 0.6
-        /// How hard a compressed strand pushes back (0: rope, 1: rod).
-        public var compressionStiffness = 0.5
-        /// Pointer speed that cuts strands, in body lengths of the spider per second.
+        /// …or when one step has to pull its ends together by more than this (body lengths).
+        public var breakCorrection = 0.3
+        /// Pointer speed that cuts strands (body lengths per second).
         public var cutSpeed = 16.0
         /// Slower pointers push particles within this radius (body lengths).
-        public var pushRadius = 0.35
-        /// Fraction of a base's movement applied to the whole web at once; the
-        /// rest it catches up with through the strands (a wobble).
-        public var carryFraction = 0.85
+        public var pushRadius = 0.5
+        /// Speed broken ends spring back at (body lengths per second).
+        public var recoil = 1.2
+        /// How fast silk is reeled in or pulled back into shape (body lengths per second).
+        public var reelSpeed = 2.5
         /// Seconds for a loose particle to fade away.
         public var fadeTime = 1.8
-        /// Seconds of no movement before the simulation sleeps.
-        public var sleepAfter = 2.0
-        /// A window must be missing this long before its anchors let go (a
-        /// desktop switch or a slow scan can hide it for a moment).
+        /// Below this speed (points/s) for `sleepAfter` seconds, the web snaps to rest and sleeps.
+        public var sleepSpeed = 0.6
+        public var sleepAfter = 0.4
+        /// A window must be missing this long before its anchors let go.
         public var missingGrace = 0.75
         public init() {}
     }
 
     public struct Particle: Sendable {
         public var position: Vec2
+        /// Position at the previous fixed step (drawing interpolates between the two).
         public var previous: Vec2
+        public var velocity = Vec2.zero
         /// Designed position relative to the base corner.
         public var design: Vec2
         /// Designed as a wall anchor.
@@ -107,21 +129,24 @@ public final class WebSimulation {
         public var alive: Bool
         /// 1 normally, falls to 0 as a loose particle fades.
         public var opacity: Double
-        /// No longer attached to any anchor (or to any strand): fading.
+        /// No longer attached to any anchor: falling and fading.
         public var loose: Bool
+        /// Next to a broken strand (or loose): hangs under gravity instead of keeping its shape.
+        public var damaged = false
     }
 
     public struct Strand: Sendable {
         public var a: Int
         public var b: Int
-        /// Current rest length. A freshly laid strand starts as long as the
-        /// gap it spans and tightens to `designRest` (the spider reels it in).
+        /// Current rest length: a re-laid strand starts as long as the gap it
+        /// spans and is reeled in to `designRest`.
         public var rest: Double
         public var designRest: Double
         public var kind: StrandKind
         public var built = false
         public var broken = false
         public var isIntact: Bool { built && !broken }
+        var lambda = 0.0
     }
 
     /// Why strands broke in a step.
@@ -129,36 +154,38 @@ public final class WebSimulation {
 
     public let base: WebBase
     public var tuning: Tuning
-    /// Spider body length: the pointer speeds and radii scale with it.
+    /// Spider body length: pointer speeds and radii scale with it.
     public let scale: Double
     public let hub: Int
     public let layout: WebLayout
     public private(set) var particles: [Particle] = []
     public private(set) var strands: [Strand] = []
-    /// Built strands that hold each particle (intact or not).
+    /// Strands at each particle.
     public private(set) var neighbours: [[Int]] = []
-    /// See the type comment.
     public private(set) var held = true
     public private(set) var isAsleep = false
     /// Bumped whenever the drawing changes.
     public private(set) var version = 0
     /// The base's corner as last seen.
     public private(set) var origin: Vec2
-    /// The base window is gone: everything has let go.
     public private(set) var isUnpinned = false
     /// Strands broken in the last step, and why.
     public private(set) var lastBreaks: [(strand: Int, cause: BreakCause)] = []
-    /// Totals (self-test).
     public private(set) var totalBreaks = 0
+    /// Fastest particle in the last frame (points/s; diagnostics, tests).
+    public private(set) var maxSpeed = 0.0
+    /// Largest particle move in the last frame (points).
+    public private(set) var lastMaxMove = 0.0
+    /// Kinetic energy (sum of v², unit masses) after the last frame.
+    public private(set) var kineticEnergy = 0.0
 
     private var stillTime = 0.0
-    private var pendingBreaks: [(strand: Int, cause: BreakCause)] = []
-    /// Largest particle move in the last step (diagnostics).
-    public private(set) var lastMaxMove = 0.0
     private var accumulator = 0.0
+    private var alpha = 1.0
     private var missingTime = 0.0
     private var lastWindows: [UInt32: Rect] = [:]
-    private static let fixedDt = 1.0 / 60.0
+    private var pendingBreaks: [(strand: Int, cause: BreakCause)] = []
+    private var strandIndex: [Int: Int] = [:]
 
     public init(layout: WebLayout, base: WebBase, origin: Vec2, scale: Double, tuning: Tuning = Tuning()) {
         self.layout = layout
@@ -173,59 +200,64 @@ public final class WebSimulation {
                             pinned: layout.isAnchor[i], alive: false, opacity: 1, loose: false)
         }
         strands = layout.strands.map { s in
-            // A touch shorter than designed, so the finished web is taut.
-            let rest = layout.design[s.a].distance(to: layout.design[s.b]) * 0.995
-            return Strand(a: s.a, b: s.b, rest: rest, designRest: rest, kind: s.kind)
+            let d = layout.design[s.a].distance(to: layout.design[s.b])
+            return Strand(a: s.a, b: s.b, rest: d, designRest: d, kind: s.kind)
         }
         neighbours = Array(repeating: [], count: particles.count)
         for (i, s) in strands.enumerated() {
             neighbours[s.a].append(i)
             neighbours[s.b].append(i)
+            strandIndex[Self.key(s.a, s.b)] = i
         }
     }
 
+    private static func key(_ a: Int, _ b: Int) -> Int { min(a, b) << 20 | max(a, b) }
+    /// The strand joining two particles, if any.
+    public func strand(between a: Int, _ b: Int) -> Int? { strandIndex[Self.key(a, b)] }
+
     // MARK: Queries
 
-    /// Where particle `i` is, or would be if it were (re)built.
+    /// Where particle `i` is drawn now (interpolated between fixed steps), or
+    /// where it would be if it were (re)built.
     public func position(_ i: Int) -> Vec2 {
-        particles[i].alive ? particles[i].position : origin + particles[i].design
+        let p = particles[i]
+        guard p.alive else { return origin + p.design }
+        return Vec2.lerp(p.previous, p.position, alpha)
     }
 
     public var builtCount: Int { strands.reduce(0) { $0 + ($1.built ? 1 : 0) } }
     public var intactCount: Int { strands.reduce(0) { $0 + ($1.isIntact ? 1 : 0) } }
-    /// Every strand is built and none is broken.
     public var isComplete: Bool { strands.allSatisfy(\.isIntact) }
-    /// Built strands that are broken (damage to repair).
     public var damaged: [Int] { strands.indices.filter { strands[$0].built && strands[$0].broken } }
     /// Strands still to lay, in build order: never built, or broken.
     public var toDo: [Int] { strands.indices.filter { !strands[$0].isIntact } }
 
-    /// Can the spider walk along this strand?
     public func isWalkable(_ s: Int) -> Bool {
         let st = strands[s]
         return st.isIntact && particles[st.a].alive && particles[st.b].alive
             && !particles[st.a].loose && !particles[st.b].loose
     }
 
-    /// The other end of strand `s` from particle `i`.
     public func other(_ s: Int, from i: Int) -> Int { strands[s].a == i ? strands[s].b : strands[s].a }
 
-    /// Particles still attached to an anchor through intact strands.
     public func attached(_ i: Int) -> Bool { particles[i].alive && !particles[i].loose }
 
-    /// Most of the web is gone: the hub has come loose, or under half of what was built is left.
+    /// Most of the web is gone: under 55% of what was built is left.
     public var isDestroyed: Bool {
         let built = builtCount
         guard built > 0 else { return false }
-        return !attached(hub) || Double(intactCount) < 0.55 * Double(built)
+        return (particles[hub].alive && particles[hub].loose) || Double(intactCount) < 0.55 * Double(built)
     }
 
-    /// The area the web covers, padded for its shadow; nil when nothing is built.
+    /// The area the drawing may cover: the finished web's design area (so the
+    /// window keeps one size), grown by anything that has fallen outside it.
     public var bounds: Rect? {
-        let pts = particles.filter(\.alive).map(\.position)
-        guard let b = Rect.bounding(pts) else { return nil }
+        let pts = particles.indices.filter { particles[$0].alive }.map(position)
+        guard !pts.isEmpty else { return nil }
         let pad = 0.03 * scale + 4
-        return Rect(x: b.minX - pad, y: b.minY - pad, width: b.width + 2 * pad, height: b.height + 2 * pad)
+        let design = designBounds
+        let all = Rect.bounding(pts + [design.origin, Vec2(design.maxX, design.maxY)])!
+        return Rect(x: all.minX - pad, y: all.minY - pad, width: all.width + 2 * pad, height: all.height + 2 * pad)
     }
 
     /// The designed area (finished web), relative to the current origin.
@@ -233,28 +265,51 @@ public final class WebSimulation {
         Rect.bounding(particles.map { origin + $0.design }) ?? Rect(x: origin.x, y: origin.y, width: 1, height: 1)
     }
 
-    /// Strands to draw: both ends alive. Opacity is the fainter end's.
-    public func visibleStrands() -> [(a: Vec2, b: Vec2, opacity: Double)] {
-        var out: [(Vec2, Vec2, Double)] = []
-        out.reserveCapacity(strands.count)
-        for s in strands where s.isIntact && particles[s.a].alive && particles[s.b].alive {
-            out.append((particles[s.a].position, particles[s.b].position, min(particles[s.a].opacity, particles[s.b].opacity)))
+    /// The silk to draw: runs of intact strands along each chain (a spoke,
+    /// an edge thread, a scallop), with the fainter end's opacity.
+    public func visibleChains() -> [(points: [Vec2], kind: StrandKind, opacity: Double)] {
+        var out: [([Vec2], StrandKind, Double)] = []
+        for chain in layout.chains {
+            var run: [Int] = []
+            var kind = StrandKind.spiral
+            func flush() {
+                if run.count > 1 {
+                    let o = run.map { particles[$0].opacity }.min() ?? 1
+                    out.append((run.map(position), kind, o))
+                }
+                run = []
+            }
+            for i in 0..<(chain.count - 1) {
+                let a = chain[i], b = chain[i + 1]
+                if let s = strand(between: a, b), strands[s].isIntact, particles[a].alive, particles[b].alive {
+                    kind = strands[s].kind
+                    if run.isEmpty { run = [a] }
+                    run.append(b)
+                } else {
+                    flush()
+                }
+            }
+            flush()
         }
         return out
     }
 
-    /// Nearest walkable particle to `p` (nil when nothing can be walked on).
+    /// Strands with both ends alive (tests).
+    public func visibleStrands() -> [(a: Vec2, b: Vec2, opacity: Double)] {
+        strands.filter { $0.isIntact && particles[$0.a].alive && particles[$0.b].alive }
+            .map { (position($0.a), position($0.b), min(particles[$0.a].opacity, particles[$0.b].opacity)) }
+    }
+
     public func nearestNode(to p: Vec2) -> Int? {
         var best: Int?, bestD = Double.infinity
         for i in particles.indices where attached(i) && neighbours[i].contains(where: isWalkable) {
-            let d = particles[i].position.distance(to: p)
+            let d = position(i).distance(to: p)
             if d < bestD { bestD = d; best = i }
         }
         return best
     }
 
-    /// Shortest path along walkable strands (Dijkstra; ~150 nodes). Includes
-    /// both ends; nil when `goal` can't be reached.
+    /// Shortest path along walkable strands (Dijkstra). Includes both ends.
     public func path(from start: Int, to goal: Int) -> [Int]? {
         if start == goal { return [start] }
         let n = particles.count
@@ -265,8 +320,7 @@ public final class WebSimulation {
         for _ in 0..<n {
             var u = -1, best = Double.infinity
             for i in 0..<n where !done[i] && dist[i] < best { best = dist[i]; u = i }
-            guard u >= 0 else { break }
-            if u == goal { break }
+            guard u >= 0, u != goal else { break }
             done[u] = true
             for s in neighbours[u] where isWalkable(s) {
                 let v = other(s, from: u)
@@ -282,14 +336,14 @@ public final class WebSimulation {
 
     // MARK: Building and repair
 
-    /// Lays (or re-lays) strand `s`: dead ends come back at their designed
-    /// spot, and the strand pulls toward its rest length.
+    /// Lays (or re-lays) strand `s`. Dead ends come back at their designed spot.
     public func lay(_ s: Int) {
         for i in [strands[s].a, strands[s].b] where !particles[i].alive || particles[i].loose {
             if !particles[i].alive || particles[i].opacity < 0.5 {
                 let p = origin + particles[i].design
                 particles[i].position = p
                 particles[i].previous = p
+                particles[i].velocity = .zero
             }
             particles[i].alive = true
             particles[i].opacity = 1
@@ -298,13 +352,11 @@ public final class WebSimulation {
         }
         strands[s].built = true
         strands[s].broken = false
-        let gap = particles[strands[s].a].position.distance(to: particles[strands[s].b].position)
-        strands[s].rest = max(strands[s].designRest, gap)
+        strands[s].rest = max(strands[s].designRest, particles[strands[s].a].position.distance(to: particles[strands[s].b].position))
         updateConnectivity()
         wake()
     }
 
-    /// The finished web hangs free (the spider stops holding it in shape).
     public func release() {
         guard held else { return }
         held = false
@@ -313,17 +365,19 @@ public final class WebSimulation {
 
     /// The spider gives up on this web: everything fades away.
     public func dissolve() {
-        for i in particles.indices where particles[i].alive { particles[i].loose = true }
+        for i in particles.indices where particles[i].alive {
+            particles[i].loose = true
+            particles[i].pinned = false
+        }
         held = false
         wake()
     }
 
-    /// Breaks one strand (tests, the preview tool).
+    /// Breaks one strand (tests, the preview tool). Reported by the next step.
     public func cut(_ s: Int, cause: BreakCause = .cut) {
         guard strands[s].isIntact else { return }
-        strands[s].broken = true
-        totalBreaks += 1
-        pendingBreaks.append((s, cause))  // reported by the next step
+        snap(s)
+        pendingBreaks.append((s, cause))
         updateConnectivity()
         wake()
     }
@@ -341,22 +395,16 @@ public final class WebSimulation {
     public func step(dt: Double, scene: DesktopScene?, cursor: CursorSweep? = nil) {
         lastBreaks = pendingBreaks
         pendingBreaks = []
-        let previousOrigin = origin
+        let from = origin
         updateBase(dt: dt, scene: scene)
-        let moved = origin - previousOrigin
-        if moved.lengthSquared > 1e-6 {
+        let to = origin
+        if from != to {
             if held {
                 for i in particles.indices where particles[i].alive {
-                    particles[i].position += moved
-                    particles[i].previous += moved
+                    particles[i].position += to - from
+                    particles[i].previous += to - from
                 }
-            } else {
-                // The web travels with its window, lagging a little behind.
-                let carry = moved * tuning.carryFraction
-                for i in particles.indices where particles[i].alive && !particles[i].pinned {
-                    particles[i].position += carry
-                    particles[i].previous += carry
-                }
+                origin = to
             }
             wake()
         }
@@ -366,34 +414,128 @@ public final class WebSimulation {
             held = false
             updateConnectivity()
         }
-
         guard !isAsleep else { return }
         if held {
             fade(dt)
             return
         }
-        accumulator = min(accumulator + dt, 4 * Self.fixedDt)
-        var maxMove = 0.0
-        while accumulator >= Self.fixedDt {
-            accumulator -= Self.fixedDt
-            tighten(Self.fixedDt)
-            let before = particles.map(\.position)
-            integrate(Self.fixedDt)
-            relax()
-            checkStrain()
-            // Net movement after relaxation (gravity alone moves every
-            // particle a little each step before the strands pull it back).
-            for i in particles.indices where particles[i].alive {
-                maxMove = max(maxMove, (particles[i].position - before[i]).lengthSquared)
-            }
+        // Fixed steps; the base moves smoothly across them.
+        let h = 1 / tuning.stepRate
+        accumulator = min(accumulator + dt, 6 * h)
+        var steps = 0
+        let total = Int(accumulator / h)
+        let before = particles.map(\.position)
+        while accumulator >= h {
+            accumulator -= h
+            steps += 1
+            origin = total > 0 ? Vec2.lerp(from, to, Double(steps) / Double(total)) : to
+            substep(h)
         }
+        origin = to
+        alpha = accumulator / h
         if !lastBreaks.isEmpty { updateConnectivity() }
         let fading = fade(dt)
-        lastMaxMove = maxMove.squareRoot()
-        // Redraw only for visible movement (a twentieth of a point per step).
-        if lastMaxMove > 0.05 || !lastBreaks.isEmpty { version &+= 1 }
-        stillTime = lastMaxMove < 0.01 && !fading ? stillTime + dt : 0
-        if stillTime > tuning.sleepAfter { isAsleep = true }
+        var move = 0.0, ke = 0.0, vmax = 0.0
+        for i in particles.indices where particles[i].alive {
+            move = max(move, (particles[i].position - before[i]).lengthSquared)
+            let v2 = particles[i].velocity.lengthSquared
+            ke += v2
+            vmax = max(vmax, v2)
+        }
+        lastMaxMove = move.squareRoot()
+        maxSpeed = vmax.squareRoot()
+        kineticEnergy = ke
+        if lastMaxMove > 0.01 || !lastBreaks.isEmpty || fading { version &+= 1 }
+        stillTime = maxSpeed < tuning.sleepSpeed && !fading ? stillTime + dt : 0
+        if stillTime > tuning.sleepAfter { settle() }
+    }
+
+    /// Everything is at rest: intact silk snaps exactly to its shape (no
+    /// creeping), and the web sleeps until something wakes it.
+    private func settle() {
+        for i in particles.indices where particles[i].alive && !particles[i].pinned {
+            if !particles[i].damaged && !particles[i].loose { particles[i].position = origin + particles[i].design }
+            particles[i].previous = particles[i].position
+            particles[i].velocity = .zero
+        }
+        alpha = 1
+        maxSpeed = 0
+        kineticEnergy = 0
+        isAsleep = true
+        version &+= 1
+    }
+
+    private func substep(_ h: Double) {
+        // Pinned anchors follow the base.
+        for i in particles.indices where particles[i].pinned {
+            particles[i].previous = particles[i].position
+            particles[i].position = origin + particles[i].design
+        }
+        // Predict.
+        var start = particles.map(\.position)
+        for i in particles.indices where particles[i].alive && !particles[i].pinned {
+            particles[i].previous = particles[i].position
+            var v = particles[i].velocity
+            if particles[i].damaged || particles[i].loose { v.y -= tuning.gravity * h }
+            particles[i].position += v * h
+        }
+        for s in strands.indices {
+            strands[s].lambda = 0
+            if strands[s].rest > strands[s].designRest {
+                strands[s].rest = max(strands[s].designRest, strands[s].rest - tuning.reelSpeed * scale * h)
+            }
+        }
+        // Solve: strands (XPBD), then the pull back to the built shape.
+        let shapePull = 1 - exp(-h / tuning.shapeTime)
+        for _ in 0..<tuning.iterations {
+            for s in strands.indices where strands[s].isIntact {
+                solve(s, h)
+            }
+        }
+        let maxPull = tuning.reelSpeed * scale * h
+        for i in particles.indices where particles[i].alive && !particles[i].pinned && !particles[i].damaged && !particles[i].loose {
+            let target = origin + particles[i].design
+            var pull = (target - particles[i].position) * shapePull
+            // A far-off particle (a repaired, drooping piece) is drawn back at a
+            // steady pace, not flung.
+            if pull.length > maxPull { pull = pull.normalized() * maxPull }
+            particles[i].position += pull
+        }
+        checkStrain()
+        // Velocities from the solved positions, then damping.
+        for i in particles.indices where particles[i].alive && !particles[i].pinned {
+            var v = (particles[i].position - start[i]) / h
+            let d = particles[i].damaged || particles[i].loose ? tuning.looseDamping : tuning.damping
+            v = v * exp(-d * h)
+            if !v.x.isFinite || !v.y.isFinite { v = .zero; particles[i].position = start[i] }
+            // Safety net: silk never moves faster than this.
+            let cap = 30 * scale
+            if v.length > cap { v = v.normalized() * cap }
+            particles[i].velocity = v
+        }
+        start.removeAll()
+    }
+
+    /// One XPBD distance constraint.
+    private func solve(_ s: Int, _ h: Double) {
+        let a = strands[s].a, b = strands[s].b
+        guard particles[a].alive, particles[b].alive else { return }
+        let wa = particles[a].pinned ? 0.0 : 1.0, wb = particles[b].pinned ? 0.0 : 1.0
+        guard wa + wb > 0 else { return }
+        let delta = particles[b].position - particles[a].position
+        let d = delta.length
+        guard d > 1e-9 else { return }
+        let c = d - strands[s].rest
+        let compliance = strands[s].kind == .spiral ? tuning.captureCompliance : tuning.spokeCompliance
+        let at = compliance / (h * h)
+        let dl = (-c - at * strands[s].lambda) / (wa + wb + at)
+        strands[s].lambda += dl
+        let n = delta / d
+        particles[a].position -= n * (dl * wa)
+        particles[b].position += n * (dl * wb)
+        if abs(dl) > tuning.breakCorrection * scale {
+            breakStrand(s, cause: .strain)
+        }
     }
 
     private func updateBase(dt: Double, scene: DesktopScene?) {
@@ -405,10 +547,11 @@ public final class WebSimulation {
             missingTime += dt
             if missingTime > tuning.missingGrace { unpinAll() }
         }
-        for i in particles.indices where particles[i].pinned {
-            let p = origin + particles[i].design
-            particles[i].previous = p
-            particles[i].position = p
+        if held {
+            for i in particles.indices where particles[i].pinned {
+                particles[i].position = origin + particles[i].design
+                particles[i].previous = particles[i].position
+            }
         }
     }
 
@@ -421,67 +564,43 @@ public final class WebSimulation {
         wake()
     }
 
-    /// Freshly laid strands shorten toward their designed length.
-    private func tighten(_ dt: Double) {
-        for s in strands.indices where strands[s].isIntact && strands[s].rest > strands[s].designRest {
-            strands[s].rest = max(strands[s].designRest, strands[s].rest - max(0.8 * strands[s].designRest, 20) * dt)
-            stillTime = 0
-        }
-    }
-
-    /// Verlet integration of the free particles.
-    private func integrate(_ dt: Double) {
-        let g = Vec2(0, -tuning.gravity * dt * dt)
-        for i in particles.indices where particles[i].alive && !particles[i].pinned {
-            let p = particles[i]
-            let next = p.position + (p.position - p.previous) * tuning.damping + g
-            particles[i].previous = p.position
-            particles[i].position = next
-        }
-    }
-
-    /// Pulls every intact strand toward its rest length.
-    private func relax() {
-        for _ in 0..<tuning.relaxationPasses {
-            for s in strands.indices where strands[s].isIntact {
-                let a = strands[s].a, b = strands[s].b
-                guard particles[a].alive, particles[b].alive else { continue }
-                let wa = particles[a].pinned ? 0.0 : 1.0, wb = particles[b].pinned ? 0.0 : 1.0
-                guard wa + wb > 0 else { continue }
-                let delta = particles[b].position - particles[a].position
-                let d = delta.length
-                guard d > 1e-9 else { continue }
-                var diff = (d - strands[s].rest) / d
-                if diff < 0 { diff *= tuning.compressionStiffness }
-                let corr = delta * diff
-                particles[a].position += corr * (wa / (wa + wb))
-                particles[b].position -= corr * (wb / (wa + wb))
-            }
-        }
-    }
-
     private func checkStrain() {
         for s in strands.indices where strands[s].isIntact {
             let a = strands[s].a, b = strands[s].b
             guard particles[a].alive, particles[b].alive else { continue }
             let d = particles[a].position.distance(to: particles[b].position)
-            if (d - strands[s].rest) / strands[s].rest > tuning.maxStrain { breakStrand(s, cause: .strain) }
+            // Stretched past its limit, and by a visible amount (tiny strands
+            // near the corner reach a high ratio from a point of lag).
+            let stretch = d - strands[s].rest
+            if stretch / strands[s].rest > tuning.maxStrain && stretch > 0.15 * scale { breakStrand(s, cause: .strain) }
         }
     }
 
     private func breakStrand(_ s: Int, cause: BreakCause) {
-        strands[s].broken = true
+        guard strands[s].isIntact else { return }
+        snap(s)
         lastBreaks.append((s, cause))
-        totalBreaks += 1
     }
 
-    /// A fast pointer cuts every strand it crosses; a slow one drags the
-    /// nearby particles along a little (the web stretches and wobbles).
+    /// Breaks the strand; its ends spring back a little (the released tension).
+    private func snap(_ s: Int) {
+        strands[s].broken = true
+        totalBreaks += 1
+        let a = strands[s].a, b = strands[s].b
+        let dir = (particles[b].position - particles[a].position).normalized(or: Vec2(1, 0))
+        let kick = tuning.recoil * scale
+        if !particles[a].pinned { particles[a].velocity -= dir * kick }
+        if !particles[b].pinned { particles[b].velocity += dir * kick }
+        markDamage()
+    }
+
+    /// A fast pointer cuts every strand it crosses; a slower one pushes the
+    /// silk aside a little (a soft ripple that settles).
     private func interact(_ c: CursorSweep) {
         guard c.from != c.to, let b = bounds, b.insetBy(-tuning.pushRadius * scale).intersects(segment: c.from, c.to) else { return }
         if c.speed > tuning.cutSpeed * scale {
             for s in strands.indices where strands[s].isIntact && particles[strands[s].a].alive && particles[strands[s].b].alive {
-                if Geometry.segmentsIntersect(c.from, c.to, particles[strands[s].a].position, particles[strands[s].b].position) {
+                if Geometry.segmentsIntersect(c.from, c.to, position(strands[s].a), position(strands[s].b)) {
                     breakStrand(s, cause: .cut)
                 }
             }
@@ -489,24 +608,16 @@ public final class WebSimulation {
             return
         }
         guard !held else { return }
+        // The pointer brushes the silk: nearby particles pick up some of its
+        // velocity (a soft push), and the web springs back.
         let r = tuning.pushRadius * scale
-        let move = c.to - c.from
+        let v = (c.to - c.from) / max(c.dt, 1e-3)
         var pushed = false
         for i in particles.indices where particles[i].alive && !particles[i].pinned {
             let d = Geometry.distance(from: particles[i].position, toSegment: c.from, c.to)
             guard d < r else { continue }
-            // Dragged along a bit less than the pointer moves, so it slips past,
-            // and never further than its strands can stretch without snapping.
-            var push = move * (0.85 * (1 - d / r))
-            for _ in 0..<4 {
-                let p = particles[i].position + push
-                let worst = neighbours[i].filter { strands[$0].isIntact && particles[other($0, from: i)].alive }.map { s -> Double in
-                    (p.distance(to: particles[other(s, from: i)].position) - strands[s].rest) / strands[s].rest
-                }.max() ?? 0
-                if worst < 0.5 * tuning.maxStrain { break }
-                push = push * 0.5
-            }
-            particles[i].position += push
+            let f = 1 - d / r
+            particles[i].velocity = Vec2.lerp(particles[i].velocity, v, 0.6 * f)
             pushed = true
         }
         if pushed { wake() }
@@ -517,13 +628,11 @@ public final class WebSimulation {
         var now: [UInt32: Rect] = [:]
         for w in scene.windows { now[w.id] = w.frame }
         defer { lastWindows = now }
-        guard case .screen = base.kind, !held || builtCount > 0 else { return }
+        guard case .screen = base.kind, builtCount > 0 else { return }
         for w in scene.windows {
-            guard let old = lastWindows[w.id], old != w.frame,
-                  old.origin.distance(to: w.frame.origin) > 0.5 else { continue }
+            guard let old = lastWindows[w.id], old.origin.distance(to: w.frame.origin) > 0.5 else { continue }
             let f = w.frame
-            let overAnchor = particles.contains { $0.alive && $0.pinned && f.insetBy(-1).contains($0.position) }
-            guard overAnchor else { continue }
+            guard particles.contains(where: { $0.alive && $0.pinned && f.insetBy(-1).contains($0.position) }) else { continue }
             let corners = [Vec2(f.minX, f.minY), Vec2(f.maxX, f.minY), Vec2(f.maxX, f.maxY), Vec2(f.minX, f.maxY)]
             for s in strands.indices where strands[s].isIntact && particles[strands[s].a].alive && particles[strands[s].b].alive {
                 let p = particles[strands[s].a].position, q = particles[strands[s].b].position
@@ -535,9 +644,16 @@ public final class WebSimulation {
         }
     }
 
-    /// Marks particles that are no longer attached to any anchor (or that
-    /// lost every strand) as loose: they fall and fade.
+    /// Particles next to a broken strand hang under gravity instead of holding their shape.
+    private func markDamage() {
+        for i in particles.indices {
+            particles[i].damaged = neighbours[i].contains { strands[$0].built && strands[$0].broken }
+        }
+    }
+
+    /// Marks particles no longer attached to any anchor as loose: they fall and fade.
     private func updateConnectivity() {
+        markDamage()
         var reached = Array(repeating: false, count: particles.count)
         var queue: [Int] = []
         for i in particles.indices where particles[i].alive && particles[i].pinned
@@ -545,7 +661,6 @@ public final class WebSimulation {
             reached[i] = true
             queue.append(i)
         }
-        // While held (building), the spider holds the web: the hub counts as attached.
         if held, particles[hub].alive { reached[hub] = true; queue.append(hub) }
         while let u = queue.popLast() {
             for s in neighbours[u] where strands[s].isIntact {
@@ -562,8 +677,6 @@ public final class WebSimulation {
         }
     }
 
-    /// Fades loose particles; a faded one is gone, with its strands.
-    /// Returns true while anything is fading.
     @discardableResult
     private func fade(_ dt: Double) -> Bool {
         var fading = false

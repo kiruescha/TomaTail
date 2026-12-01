@@ -233,10 +233,24 @@ final class SelfTest {
     /// `--finished-web`: the spider starts with its web already built (to measure idle).
     private var finishedWeb = CommandLine.arguments.contains("--finished-web")
 
+    // Spider smoothness: largest per-frame jumps.
+    private var lastSpiderPose: SpiderPose?
+    private var spiderJumps = (body: 0.0, heading: 0.0, foot: 0.0)
+
     func recordFrame(dt: Double, activity: PetActivity, label: String) {
+        if let spider {
+            let p = spider.currentPose
+            if let q = lastSpiderPose {
+                spiderJumps.body = max(spiderJumps.body, p.position.distance(to: q.position))
+                spiderJumps.heading = max(spiderJumps.heading, abs(GMath.wrapAngle(p.heading.angle - q.heading.angle)))
+                for (a, b) in zip(p.legs, q.legs) { spiderJumps.foot = max(spiderJumps.foot, a.foot.distance(to: b.foot)) }
+            }
+            if lastSpiderPose != nil || dts.count > 3 { lastSpiderPose = p }
+        }
         if finishedWeb, let spider, dts.count == 2 {
             spider.finishWebInstantly()
             finishedWeb = false
+            lastSpiderPose = nil
         }
         let now = (wall: Date().timeIntervalSince(start), cpu: Self.cpuSeconds())
         byState.record(label, now: now)
@@ -288,7 +302,13 @@ final class SelfTest {
         bySegment.record(nil, now: now)
         lines += byState.lines(prefix: "  state")
         lines += bySegment.lines(prefix: "  segment")
-        if let spider { lines.append(spider.selfTestReport) }
+        if let spider {
+            lines.append(spider.selfTestReport)
+            let L = spider.bodyLength
+            lines.append(String(format: "spider largest per-frame moves: body %.2f L, heading %.2f rad, foot %.2f L", spiderJumps.body / L,
+                                spiderJumps.heading, spiderJumps.foot / L))
+        }
+        lines.append("overlay windows: created \(overlay.created), resized \(overlay.resized) \(overlay.resizedByLayer), moved \(overlay.moved), placed in the stack \(overlay.placements) times")
         guard let simulation else { finishCommon(&lines); return }
         let entries = simulation.behaviour.entries
         lines.append("cursor: " + (synthetic ? "synthetic" : "real") + ", entries: "

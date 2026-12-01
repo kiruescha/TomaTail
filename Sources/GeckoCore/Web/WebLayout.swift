@@ -2,23 +2,30 @@ import Foundation
 
 /// What a strand is for. Also the order a spider builds them in.
 public enum StrandKind: Int, Sendable, Comparable {
-    /// Threads along the open side of the web, between wall anchors.
+    /// The two edge threads, along the walls from the corner.
     case frame
-    /// Spokes from the hub out to the frame or a wall.
+    /// Spokes fanning out from the corner.
     case radial
-    /// The sticky capture spiral, laid from the outside in.
+    /// Capture threads: scalloped rows between neighbouring spokes, laid from the outside in.
     case spiral
 
     public static func < (a: StrandKind, b: StrandKind) -> Bool { a.rawValue < b.rawValue }
 }
 
-/// The plan of an orb web built into a corner, before any physics: where
-/// every particle goes (relative to the corner) and which strands join them,
-/// in the order a spider lays them.
+/// The plan of a corner web, before any physics: where every particle goes
+/// (relative to the corner) and which strands join them, in the order a
+/// spider lays them.
 ///
-/// Coordinates: the corner is the origin, its two walls are the lines x = 0
-/// and y = 0, and the web lies on the side given by `inward` (for a top-left
-/// screen corner, inward is (+1, -1): right and down).
+/// The classic corner web: the hub is the corner itself. Spokes fan out
+/// across the quadrant; the two outermost lie along the walls and reach
+/// furthest, the inner ones are a little shorter and ragged. Capture rows at
+/// growing distances cross the spokes; each piece between two spokes is its
+/// own scallop, bowing in toward the corner (a midpoint particle carries the
+/// sag). The outermost row stops short of the spoke tips.
+///
+/// Coordinates: the corner is the origin, its walls are the lines x = 0 and
+/// y = 0, and the web lies on the side given by `inward` (top-left screen
+/// corner: (+1, -1)).
 public struct WebLayout: Sendable {
     public struct Strand: Sendable, Equatable {
         /// Laid from `a` to `b`.
@@ -29,90 +36,113 @@ public struct WebLayout: Sendable {
 
     /// Particle positions relative to the corner.
     public var design: [Vec2]
-    /// Particles that sit on a wall and are pinned to it.
+    /// Particles fixed to a wall (the corner and the edge threads).
     public var isAnchor: [Bool]
-    /// In build order: frame, radials (one spoke at a time, hub outward), spiral (outside in).
+    /// In build order: edge threads, spokes (corner outward), capture rows (outside in).
     public var strands: [Strand]
+    /// The corner particle every spoke starts from.
     public var hub: Int
-    /// Spoke count and spiral turns.
     public var spokes: Int
     public var turns: Int
+    /// Particle chains drawn as one smooth curve each: every spoke and edge
+    /// thread (corner to tip), and every capture scallop (node, sag, node).
+    public var chains: [[Int]]
+    /// spokeNodes[j][k]: where row k crosses spoke j (spoke 0 and the last are the edge threads).
+    public var spokeNodes: [[Int]]
+    /// Capture rows: the sag particle of each gap, rows[k][gap].
+    public var rows: [[Int]]
 
-    /// A corner web: a quarter of an orb fanned out from the corner. The hub
-    /// sits a little way out from the corner on the diagonal, tied to both
-    /// walls and the corner itself; the spokes fan across the quadrant; a
-    /// frame thread runs across the open side from wall to wall; and the
-    /// capture threads are arcs centred on the corner, each running from one
-    /// wall to the other.
-    ///
     /// - Parameters:
     ///   - inward: (±1, ±1), which side of each wall the web is on.
-    ///   - radius: distance from the corner to the frame thread.
-    ///   - hubInset: distance of the hub from each wall (default 0.28 × radius).
-    ///   - spokes: spokes across the quadrant; `arcs`: capture arcs.
-    public static func corner(inward: Vec2, radius R: Double, hubInset: Double? = nil, spokes N: Int = 8, arcs K: Int = 9,
-                              rng: inout SeededRandom) -> WebLayout {
+    ///   - radius: the length of the longer edge thread.
+    ///   - edgeInset: how far the edge threads sit from the walls (points), so they show.
+    public static func corner(inward: Vec2, radius R: Double, spokes inner: Int = 8, rows K: Int = 11,
+                              edgeInset: Double = 1.0, rng: inout SeededRandom) -> WebLayout {
         let sx = inward.x >= 0 ? 1.0 : -1.0, sy = inward.y >= 0 ? 1.0 : -1.0
-        let inset = hubInset ?? 0.28 * R
-        let hub = Vec2(sx * inset, sy * inset)
-        // Direction at angle phi (0 = along the first wall, the x axis; pi/2 = along the second).
-        func dir(_ phi: Double) -> Vec2 { Vec2(sx * cos(phi), sy * sin(phi)) }
-        let spacing = (Double.pi / 2) / Double(N)
-        let phis = (0..<N).map { (Double($0) + 0.5) * spacing + rng.range(-0.18, 0.18) * spacing }
-        let ends = phis.map { dir($0) * (R * rng.range(0.95, 1.05)) }
-        // Arc radii, from just outside the hub to just inside the frame.
-        let r0 = inset * 1.414 + 0.1 * R, r1 = 0.88 * R
-        let radii = (0..<K).map { r0 + (r1 - r0) * Double($0) / Double(K - 1) }
-
-        // Particles: hub; each spoke's arc crossings and its end; the wall
-        // anchors of every arc (and of the frame) on both walls; the hub's ties.
-        func idx(_ j: Int, _ k: Int) -> Int { 1 + j * (K + 1) + k }
-        func end(_ j: Int) -> Int { 1 + j * (K + 1) + K }
-        let wallBase = 1 + N * (K + 1)
-        func wall(_ w: Int, _ k: Int) -> Int { wallBase + w * (K + 1) + k }  // k == K: the frame's anchor
-        var design = [hub], isAnchor = [false]
-        for j in 0..<N {
-            for k in 0..<K { design.append(dir(phis[j]) * radii[k]); isAnchor.append(false) }
-            design.append(ends[j]); isAnchor.append(false)
-        }
-        for w in 0..<2 {
-            for k in 0...K {
-                let r = k < K ? radii[k] : R
-                design.append(w == 0 ? Vec2(sx * r, 0) : Vec2(0, sy * r)); isAnchor.append(true)
+        // Spokes: the two edges plus `inner` fanned between them.
+        let n = inner + 2
+        var angles: [Double] = []
+        var lengths: [Double] = []
+        for j in 0..<n {
+            if j == 0 { angles.append(0); lengths.append(R * rng.range(0.97, 1.0)) }
+            else if j == n - 1 { angles.append(.pi / 2); lengths.append(R * rng.range(0.92, 0.97)) }
+            else {
+                let step = (Double.pi / 2) / Double(n - 1)
+                angles.append(Double(j) * step + rng.range(-0.12, 0.12) * step)
+                lengths.append(R * rng.range(0.78, 0.93))
             }
         }
-        let ties = design.count
-        design += [Vec2(0, hub.y), Vec2(hub.x, 0), Vec2(0, 0)]
-        isAnchor += [true, true, true]
+        func point(_ j: Int, _ r: Double) -> Vec2 {
+            if j == 0 { return Vec2(sx * r, sy * edgeInset) }
+            if j == n - 1 { return Vec2(sx * edgeInset, sy * r) }
+            return Vec2(sx * cos(angles[j]), sy * sin(angles[j])) * r
+        }
+        // Rows: denser near the corner, the last one short of the shortest tip.
+        let shortest = lengths.min()!
+        let radii = (0..<K).map { k in R * 0.09 + (shortest * 0.9 - R * 0.09) * pow(Double(k) / Double(K - 1), 1.15) }
+
+        var design: [Vec2] = [.zero], isAnchor = [true]
+        var spokeNodes: [[Int]] = []
+        for j in 0..<n {
+            var nodes: [Int] = []
+            let wall = j == 0 || j == n - 1
+            for k in 0..<K {
+                // Slightly uneven rows, as hand-spun ones are.
+                let r = radii[k] * (wall ? 1 : rng.range(0.97, 1.03))
+                design.append(point(j, r)); isAnchor.append(wall)
+                nodes.append(design.count - 1)
+            }
+            design.append(point(j, lengths[j])); isAnchor.append(wall)  // tip
+            nodes.append(design.count - 1)
+            spokeNodes.append(nodes)
+        }
+        var rows: [[Int]] = []
+        for k in 0..<K {
+            var row: [Int] = []
+            for g in 0..<(n - 1) {
+                let a = design[spokeNodes[g][k]], b = design[spokeNodes[g + 1][k]]
+                let mid = (a + b) / 2
+                // The scallop bows in toward the corner by about a fifth of its length.
+                let sag = mid.normalized() * (-0.2 * a.distance(to: b))
+                design.append(mid + sag); isAnchor.append(false)
+                row.append(design.count - 1)
+            }
+            rows.append(row)
+        }
 
         var strands: [Strand] = []
-        // 1. Frame: from one wall, across the spoke ends, to the other wall.
-        var chain = [wall(0, K)] + (0..<N).map(end) + [wall(1, K)]
-        for i in 0..<(chain.count - 1) { strands.append(.init(a: chain[i], b: chain[i + 1], kind: .frame)) }
-        // 2. The first spoke comes in from the middle of the frame to the hub;
-        //    then the hub is tied to the walls and the corner; then the other
-        //    spokes go out from the hub, alternating sides.
-        let first = N / 2
-        strands.append(.init(a: end(first), b: idx(first, K - 1), kind: .radial))
-        for k in stride(from: K - 1, to: 0, by: -1) { strands.append(.init(a: idx(first, k), b: idx(first, k - 1), kind: .radial)) }
-        strands.append(.init(a: idx(first, 0), b: 0, kind: .radial))
-        for t in 0..<3 { strands.append(.init(a: 0, b: ties + t, kind: .radial)) }
+        var chains: [[Int]] = []
+        func spokeChain(_ j: Int) -> [Int] { [0] + spokeNodes[j] }
+        // 1. The edge threads, from the corner out along each wall.
+        for j in [0, n - 1] {
+            let c = spokeChain(j)
+            for i in 0..<(c.count - 1) { strands.append(.init(a: c[i], b: c[i + 1], kind: .frame)) }
+            chains.append(c)
+        }
+        // 2. Spokes from the corner outward, middle first, then alternating sides.
         var order: [Int] = []
-        for step in 1..<(2 * N) {
-            let j = step % 2 == 1 ? first + (step + 1) / 2 : first - step / 2
-            if (0..<N).contains(j), !order.contains(j) { order.append(j) }
+        let middle = n / 2
+        for step in 0..<(2 * n) {
+            let j = step % 2 == 0 ? middle + step / 2 : middle - (step + 1) / 2
+            if j > 0, j < n - 1, !order.contains(j) { order.append(j) }
         }
         for j in order {
-            strands.append(.init(a: 0, b: idx(j, 0), kind: .radial))
-            for k in 1..<K { strands.append(.init(a: idx(j, k - 1), b: idx(j, k), kind: .radial)) }
-            strands.append(.init(a: idx(j, K - 1), b: end(j), kind: .radial))
+            let c = spokeChain(j)
+            for i in 0..<(c.count - 1) { strands.append(.init(a: c[i], b: c[i + 1], kind: .radial)) }
+            chains.append(c)
         }
-        // 3. Capture arcs from the outside in, back and forth, wall to wall.
-        for (n, k) in (0..<K).reversed().enumerated() {
-            chain = [wall(0, k)] + (0..<N).map { idx($0, k) } + [wall(1, k)]
-            if n % 2 == 1 { chain.reverse() }
-            for i in 0..<(chain.count - 1) { strands.append(.init(a: chain[i], b: chain[i + 1], kind: .spiral)) }
+        // 3. Capture rows from the outside in, back and forth, edge to edge.
+        for (m, k) in (0..<K).reversed().enumerated() {
+            var gaps = Array(0..<(n - 1))
+            if m % 2 == 1 { gaps.reverse() }
+            for g in gaps {
+                let (from, to) = m % 2 == 0 ? (spokeNodes[g][k], spokeNodes[g + 1][k]) : (spokeNodes[g + 1][k], spokeNodes[g][k])
+                strands.append(.init(a: from, b: rows[k][g], kind: .spiral))
+                strands.append(.init(a: rows[k][g], b: to, kind: .spiral))
+                chains.append([spokeNodes[g][k], rows[k][g], spokeNodes[g + 1][k]])
+            }
         }
-        return WebLayout(design: design, isAnchor: isAnchor, strands: strands, hub: 0, spokes: N, turns: K)
+        return WebLayout(design: design, isAnchor: isAnchor, strands: strands, hub: 0, spokes: n, turns: K,
+                         chains: chains, spokeNodes: spokeNodes, rows: rows)
     }
 }

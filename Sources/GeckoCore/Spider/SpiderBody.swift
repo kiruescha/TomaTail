@@ -96,7 +96,7 @@ public struct SpiderGait: Sendable {
     /// spots instead of jumping there.
     public mutating func hold(feet: [Vec2], dt: Double) {
         for i in legs.indices {
-            legs[i].foot = GMath.damp(legs[i].foot, feet[i], rate: 12, dt: dt)
+            legs[i].foot = GMath.damp(legs[i].foot, feet[i], rate: 6, dt: dt)
             legs[i].stepStart = legs[i].foot
             legs[i].stepProgress = nil
         }
@@ -218,42 +218,54 @@ public struct SpiderPainter {
 /// Draws webs so they read on any background, in the same flat style:
 /// every strand twice, a thin warm-dark under-stroke and a light strand on
 /// top (on white the dark line shows, on dark wallpapers the light one).
+/// Spokes and edge threads are a little heavier than the capture scallops;
+/// every chain of particles is drawn as one smooth Catmull-Rom curve.
 public enum WebPainter {
     public static let underColor = RGBA(0.227, 0.2, 0.173)   // #3a332c
     public static let underOpacity = 0.4
-    public static let underWidth = 1.6
     public static let strandColor = RGBA(1, 0.98, 0.94)
-    public static let strandOpacity = 0.78
-    public static let width = 1.0
+    public static let strandOpacity = 0.8
+    /// (under-stroke, strand) widths in points: spokes and edges, capture threads.
+    public static let spokeWidths = (1.9, 1.15)
+    public static let captureWidths = (1.5, 0.85)
 
-    public static func paint(_ web: WebSimulation, thread: (Vec2, Vec2)? = nil, on canvas: GeckoCanvas) {
-        // Group by opacity (fading pieces), one stroke call per group, so
-        // crossings don't double up.
+    public static func paint(_ web: WebSimulation, on canvas: GeckoCanvas) {
+        // One path per (weight, opacity step), so crossings don't double up.
         var groups: [Int: GPath] = [:]
-        for s in web.visibleStrands() {
-            let k = Int((s.opacity * 8).rounded(.up))
-            guard k > 0 else { continue }
-            var p = groups[k] ?? GPath()
-            p.move(s.a); p.line(s.b)
-            groups[k] = p
+        for chain in web.visibleChains() {
+            let o = Int((chain.opacity * 8).rounded(.up))
+            guard o > 0 else { continue }
+            let key = (chain.kind == .spiral ? 0 : 100) + o
+            groups[key] = (groups[key] ?? GPath()).appending(smooth(chain.points))
         }
-        if let t = thread {
-            var p = groups[8] ?? GPath()
-            p.move(t.0); p.line(t.1)
-            groups[8] = p
+        let ordered = groups.sorted { $0.key < $1.key }
+        for (key, path) in ordered {
+            let w = key >= 100 ? spokeWidths : captureWidths
+            canvas.stroke(path, color: underColor.withAlpha(underOpacity * Double(key % 100) / 8), width: w.0)
         }
-        for (k, path) in groups.sorted(by: { $0.key < $1.key }) {
-            canvas.stroke(path, color: underColor.withAlpha(underOpacity * Double(k) / 8), width: underWidth)
-        }
-        for (k, path) in groups.sorted(by: { $0.key < $1.key }) {
-            canvas.stroke(path, color: strandColor.withAlpha(strandOpacity * Double(k) / 8), width: width)
+        for (key, path) in ordered {
+            let w = key >= 100 ? spokeWidths : captureWidths
+            canvas.stroke(path, color: strandColor.withAlpha(strandOpacity * Double(key % 100) / 8), width: w.1)
         }
     }
 
-    /// One loose thread (a dragline).
+    /// A smooth open curve through all points (uniform Catmull-Rom → Bézier).
+    public static func smooth(_ pts: [Vec2]) -> GPath {
+        var p = GPath()
+        guard pts.count > 1 else { return p }
+        p.move(pts[0])
+        guard pts.count > 2 else { p.line(pts[1]); return p }
+        for i in 0..<(pts.count - 1) {
+            let p0 = pts[max(i - 1, 0)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[min(i + 2, pts.count - 1)]
+            p.cubic(p1 + (p2 - p0) / 6, p2 - (p3 - p1) / 6, p2)
+        }
+        return p
+    }
+
+    /// One loose thread (a dragline, the silk being laid).
     public static func thread(_ a: Vec2, _ b: Vec2, length L: Double, on canvas: GeckoCanvas) {
         let p = GPath.polyline([a, b])
-        canvas.stroke(p, color: underColor.withAlpha(underOpacity), width: underWidth)
-        canvas.stroke(p, color: strandColor.withAlpha(strandOpacity), width: width)
+        canvas.stroke(p, color: underColor.withAlpha(underOpacity), width: captureWidths.0)
+        canvas.stroke(p, color: strandColor.withAlpha(strandOpacity), width: captureWidths.1)
     }
 }
