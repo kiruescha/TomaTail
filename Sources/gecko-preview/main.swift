@@ -28,6 +28,10 @@ if args.contains("--bench") {
     benchmarkDrawing()
     exit(0)
 }
+if args.contains("--spider") {
+    renderSpiderPreviews(to: out.appendingPathComponent("spider", isDirectory: true))
+    exit(0)
+}
 if args.contains("--states") {
     renderStateSheets(to: out.appendingPathComponent("states", isDirectory: true))
     renderCursorSheets(to: out.appendingPathComponent("states", isDirectory: true))

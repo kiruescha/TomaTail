@@ -1,5 +1,6 @@
 import AppKit
 import GeckoCore
+import GeckoRender
 
 /// `Gecko --selftest <seconds>`: runs normally, then prints frame timing,
 /// CPU, memory and how the WindowServer sees our overlay windows, and quits.
@@ -46,10 +47,9 @@ final class SelfTest {
     private var gentleFrames = 0
     private var stateFrames: [String: Int] = [:]
     /// Per pet state: frames, wall time and CPU time (spider: building / idle / tearing).
-    private var phases: [String: (frames: Int, wall: Double, cpu: Double)] = [:]
-    private var phaseLabel: String?
-    private var phaseStart = (wall: 0.0, cpu: 0.0)
-    private var phaseFrames = 0
+    private var byState = PhaseMeter()
+    /// Spider: building / idle (finished web, pointer away) / cursor loop.
+    private var bySegment = PhaseMeter()
     private var lastHead: Vec2?
     private var distance = 0.0
     private var maxStep = 0.0
@@ -231,7 +231,12 @@ final class SelfTest {
     private var maxOffScreen = 0.0
 
     func recordFrame(dt: Double, activity: PetActivity, label: String) {
-        recordPhase(label)
+        let now = (wall: Date().timeIntervalSince(start), cpu: Self.cpuSeconds())
+        byState.record(label, now: now)
+        if let spider {
+            let segment = spiderClock > 0 ? "cursor loop" : (spider.webComplete ? "idle (web done)" : "walk + build")
+            bySegment.record(segment, now: now)
+        }
         dts.append(dt)
         if activity == .calm { calmFrames += 1 }
         if activity == .gentle { gentleFrames += 1 }
@@ -271,10 +276,11 @@ final class SelfTest {
         lines.append("pet: \(pet.displayName)")
         lines.append("states (frames): " + stateFrames.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))
         lines.append(String(format: "cpu: %.1f%% of one core  resident memory: %.1f MB", cpu / wall * 100, Self.residentMB()))
-        recordPhase(nil)
-        for (label, p) in phases.sorted(by: { $0.value.wall > $1.value.wall }) where p.wall > 0.5 {
-            lines.append(String(format: "  phase %@: %.1f s, %.1f fps, cpu %.1f%%", label, p.wall, Double(p.frames) / p.wall, p.cpu / p.wall * 100))
-        }
+        let now = (wall: Date().timeIntervalSince(start), cpu: Self.cpuSeconds())
+        byState.record(nil, now: now)
+        bySegment.record(nil, now: now)
+        lines += byState.lines(prefix: "  state")
+        lines += bySegment.lines(prefix: "  segment")
         if let spider { lines.append(spider.selfTestReport) }
         guard let simulation else { finishCommon(&lines); return }
         let entries = simulation.behaviour.entries
@@ -304,6 +310,17 @@ final class SelfTest {
                          + "opaque=\(w.isOpaque) level=\(w.level.rawValue) bg-alpha=\(w.backgroundColor.alphaComponent) "
                          + "frame=\(NSStringFromRect(w.frame)) canBecomeKey=\(w.canBecomeKey)")
         }
+        // `--snapshot DIR`: what each of our overlay windows shows, as PNGs
+        // (our own windows can be read without Screen Recording permission).
+        if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
+            let dir = URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for w in overlay.windowList where w.isVisible {
+                if let img = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(w.windowNumber), [.boundsIgnoreFraming]) {
+                    ImageExport.writePNG(img, to: dir.appendingPathComponent("overlay-\(w.windowNumber).png"))
+                }
+            }
+        }
         // What the WindowServer reports for our process.
         let pid = ProcessInfo.processInfo.processIdentifier
         let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
@@ -316,50 +333,41 @@ final class SelfTest {
         NSApp.terminate(nil)
     }
 
-    /// Splits frames, wall time and CPU time by what the pet is doing.
-    private func recordPhase(_ label: String?) {
-        let now = (wall: Date().timeIntervalSince(start), cpu: Self.cpuSeconds())
-        if label == phaseLabel { phaseFrames += 1; return }
-        if let old = phaseLabel {
-            var p = phases[old] ?? (0, 0, 0)
-            p.frames += phaseFrames
-            p.wall += now.wall - phaseStart.wall
-            p.cpu += now.cpu - phaseStart.cpu
-            phases[old] = p
-        }
-        phaseLabel = label
-        phaseStart = now
-        phaseFrames = 1
-    }
-
-    // `--synthetic-cursor` with the spider: once its web is finished (or 60 s
-    // in), the pointer rests, then hovers at the hub (threat), then makes
-    // slow passes through the web (stretch, no tear), then fast flicks
-    // through it (tears), in a 24 s loop.
+    // `--synthetic-cursor` with the spider: 15 s after its web is finished
+    // (or 90 s in), a 30 s loop: the pointer rests far away, glides in and
+    // hovers next to the hub (threat), makes a slow pass through the web
+    // (stretches, no tear), then flicks fast through it (tears) and glides off.
+    // Apart from the flick it never moves faster than 3 body lengths/s.
     private var spiderClock = 0.0
+    private var doneAt: Double?
     private func spiderCursor(dt: Double, spider: SpiderPet, screens: [DesktopScreen]) -> CursorInput? {
         let far = (screens.first?.walkable.center ?? .zero)
         synthTime += dt
-        var p = far
-        if let web = spider.webBounds, spider.webComplete || synthTime > 60 || spiderClock > 0 {
+        if spider.webComplete, doneAt == nil { doneAt = synthTime }
+        var target = far
+        var fast = false
+        let L = spider.bodyLength
+        if let web = spider.webBounds, spiderClock > 0 || synthTime > 90 || (doneAt.map { synthTime - $0 > 15 } ?? false) {
             spiderClock += dt
-            let t = spiderClock.truncatingRemainder(dividingBy: 24)
+            let t = spiderClock.truncatingRemainder(dividingBy: 30)
             let hub = spider.hubPosition ?? web.center
-            let L = spider.bodyLength
-            if t < 6 {
-                p = far
-            } else if t < 10 {          // hover near the hub
-                p = hub + Vec2(0.9 * L, 0.3 * L) + Vec2(sin(3 * t), cos(2 * t)) * 2
-            } else if t < 16 {          // slow pass through the web (about 3 L/s)
-                let u = (t - 10) / 6
-                p = Vec2(web.minX + u * web.width, hub.y + 0.6 * L * sin(u * 6))
-            } else if t < 16.25 {       // fast flick through it
-                let u = (t - 16) / 0.25
-                p = Vec2(web.minX - 20 + u * (web.width + 40), web.maxY - u * web.height)
-            } else {
-                p = far
+            if t < 4 {
+                target = far
+            } else if t < 12 {
+                target = hub + Vec2(0.8 * L, 0.3 * L) + Vec2(sin(3 * t), cos(2 * t)) * 2
+            } else if t < 19 {
+                let u = (t - 12) / 7
+                target = Vec2(web.maxX - u * web.width, hub.y + 0.6 * L * sin(u * 6))
+            } else if t < 19.15 {
+                let u = (t - 19) / 0.15
+                target = Vec2(web.minX - 20 + u * (web.width + 40), web.maxY - u * web.height)
+                fast = true
             }
         }
+        var p = synthLast ?? far
+        let d = target - p
+        let maxStep = fast ? Double.infinity : 3 * L * dt
+        p = d.length <= maxStep ? target : p + d.normalized() * maxStep
         if let last = synthLast, dt > 0 {
             synthStill = p.distance(to: last) > 0.25 ? 0 : synthStill + dt
             synthVelocity = GMath.damp(synthVelocity, (p - last) / dt, rate: 25, dt: dt)
@@ -384,5 +392,33 @@ final class SelfTest {
             }
         }
         return kr == KERN_SUCCESS ? Double(info.resident_size) / 1_048_576 : -1
+    }
+}
+
+/// Frames, wall time and CPU time per label.
+struct PhaseMeter {
+    private var totals: [String: (frames: Int, wall: Double, cpu: Double)] = [:]
+    private var label: String?
+    private var start = (wall: 0.0, cpu: 0.0)
+    private var frames = 0
+
+    mutating func record(_ new: String?, now: (wall: Double, cpu: Double)) {
+        if new == label, new != nil { frames += 1; return }
+        if let old = label {
+            var p = totals[old] ?? (0, 0, 0)
+            p.frames += frames
+            p.wall += now.wall - start.wall
+            p.cpu += now.cpu - start.cpu
+            totals[old] = p
+        }
+        label = new
+        start = now
+        frames = 1
+    }
+
+    func lines(prefix: String) -> [String] {
+        totals.sorted { $0.value.wall > $1.value.wall }.filter { $0.value.wall > 0.5 }.map { label, p in
+            String(format: "%@ %@: %.1f s, %.1f fps, cpu %.1f%%", prefix, label, p.wall, Double(p.frames) / p.wall, p.cpu / p.wall * 100)
+        }
     }
 }

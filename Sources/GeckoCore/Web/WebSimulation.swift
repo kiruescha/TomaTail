@@ -389,8 +389,9 @@ public final class WebSimulation {
         }
         if !lastBreaks.isEmpty { updateConnectivity() }
         let fading = fade(dt)
-        version &+= 1
         lastMaxMove = maxMove.squareRoot()
+        // Redraw only for visible movement (a twentieth of a point per step).
+        if lastMaxMove > 0.05 || !lastBreaks.isEmpty { version &+= 1 }
         stillTime = lastMaxMove < 0.01 && !fading ? stillTime + dt : 0
         if stillTime > tuning.sleepAfter { isAsleep = true }
     }

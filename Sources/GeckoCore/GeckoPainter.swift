@@ -30,7 +30,7 @@ public struct GeckoPainter {
             for e in pose.eyes { canvas.fill(.circle(e.center, e.radius * 1.12), color: c) }
         case .full:
             // Flat drop shadow (no blur): lifts the gecko off any wallpaper.
-            let offset = Vec2(0.012 * L, -0.02 * L)
+            let offset = PetPaint.shadowOffset(L)
             drawShadow(pose, offset: offset, on: canvas)
             drawShape(pose, on: canvas, color: palette.body, offset: .zero, toePads: palette.toePads)
             drawMarkings(pose, on: canvas)
@@ -113,41 +113,7 @@ public struct GeckoPainter {
     }
 
     private func drawEye(_ e: GeckoPose.EyePose, heading: Vec2, lid: RGBA, on canvas: GeckoCanvas) {
-        // Lids close from the snout side and the tail side (top and bottom
-        // when the gecko faces up), the way cartoon eyes read best.
-        let across = heading.angle + .pi / 2
-        let r = e.radius
-        let open = GMath.clamp(e.openness, 0, 1)
-        // The ring around the eye shrinks a little as the lids close.
-        canvas.fill(.circle(e.center, r * (1.06 + 0.08 * open)), color: palette.eyeRing)
-        if open > 0.04 {
-            canvas.fill(.circle(e.center, r), color: palette.iris)
-            // Pupil: follows the gaze but stays inside the iris.
-            let pr = r * GMath.clamp(0.56 * e.pupilScale, 0.3, 0.82)
-            var off = e.pupilOffset
-            if off.length > r - pr { off = off.normalized() * (r - pr) }
-            canvas.fill(.circle(e.center + off, pr), color: palette.pupil)
-            if open > 0.55 {
-                canvas.fill(.circle(e.center + off + Vec2(-0.3, 0.32) * r, r * 0.2), color: palette.highlight)
-            }
-        }
-        if open < 0.98 {
-            // Lids in body colour, leaving a lens-shaped opening.
-            let rl = r * 1.02
-            var lidShape = GPath.circle(e.center, rl)
-            if open > 0.04 {
-                lidShape = lidShape.appending(.ellipse(center: e.center, rx: rl, ry: rl * open, angle: across, reversed: true))
-            }
-            canvas.fill(lidShape, color: lid)
-            // Nearly shut: the lid seam, a soft arc sagging toward the tail.
-            if open < 0.3 {
-                let a = Vec2.fromAngle(across) * (r * 0.8)
-                let sag = heading * (-r * 0.5 * (1 - open / 0.3 * 0.6))
-                var seam = GPath()
-                seam.move(e.center - a)
-                seam.cubic(e.center - a * 0.45 + sag, e.center + a * 0.45 + sag, e.center + a)
-                canvas.stroke(seam, color: palette.eyeRing, width: r * 0.2)
-            }
-        }
+        PetPaint.eye(e, heading: heading, colors: .init(ring: palette.eyeRing, iris: palette.iris, pupil: palette.pupil,
+                                                        highlight: palette.highlight, lid: lid), on: canvas)
     }
 }

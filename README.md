@@ -1,6 +1,8 @@
 # Gecko
 
-A small, playful gecko that lives on your macOS desktop. Native Swift (AppKit + Core Graphics), no third-party dependencies.
+A small, playful gecko (or a grumpy little spider) that lives on your macOS desktop. Native Swift (AppKit + Core Graphics), no third-party dependencies.
+
+**New: the spider.** Pick it in **Pet ▸ Spider** in the menu (one pet at a time; the choice is remembered). See "The spider" below.
 
 **Status: Phase 4 (window awareness).** Windows are layers on the wall the gecko lives on. It climbs onto a window by walking onto it and steps down off its edges. When you drag its window it rides along, holding on tight, and a fast shake can throw it off. If its window closes it drops onto whatever is behind. It likes to rest along window edges, sometimes sneaks behind a window and peeks out from the edge, and if you open a window on top of it, it sneaks back out (or hops on top if there's nowhere to go). When you swipe to another desktop it slides away with the old one, then walks in from the side of the new one. Toggle with **Interact with Windows** in the menu. No permissions needed (optional **Enable Live Window Tracking…** asks for Accessibility to notice window moves a little sooner).
 
@@ -21,6 +23,8 @@ swift run gecko-preview preview 12           # render PNG previews into ./previe
 swift run gecko-preview preview --states     # one close-up contact sheet per behaviour state,
                                              # plus cursor-*.png and window-*.png scenarios
 swift run -c release gecko-preview - --bench # cost of painting one frame
+swift run -c release gecko-preview preview --spider   # spider close-ups, web build stages, torn web, window web
+build/Gecko.app/Contents/MacOS/Gecko --selftest 60 --pet spider [--fast-build 8] [--synthetic-cursor] [--snapshot DIR]
 build/Gecko.app/Contents/MacOS/Gecko --selftest 20 [--seed N]  # timing/CPU/window report, then quits
 build/Gecko.app/Contents/MacOS/Gecko --selftest 30 --synthetic-cursor  # same, with a scripted pointer
 build/Gecko.app/Contents/MacOS/Gecko --selftest 30 --synthetic-windows # same, with a scripted test window
@@ -32,7 +36,7 @@ Quit from the gecko icon in the menu bar.
 
 | Module | What it does | Depends on |
 |---|---|---|
-| `GeckoCore` | Pure Swift, no AppKit. Species-agnostic pointer perception and interest (`Attention/CursorAttention`), windows as layers and which one a pet is on (`Surfaces/DesktopScene`: `DesktopScene`, `SurfaceTracker`), vector math, body proportions (`BodyPlan`), follow-the-leader spine (`Spine`), inertial movement (`Locomotion`), procedural legs (`Gait`: trot or crawl, `LimbIK`), the behaviour state machine (`Behaviour/BehaviourMachine`), the whole creature (`GeckoSimulation`) and the vector drawing of the character (`GeckoPainter` on a `GeckoCanvas` protocol). Unit tested. | – |
+| `GeckoCore` | Pure Swift, no AppKit. The species-agnostic `Pet` protocol (`Pet/`: `GeckoPet`, and `Spider/SpiderPet`), the web as a Verlet cloth (`Web/`), shared drawing pieces (`PetPaint`). Species-agnostic pointer perception and interest (`Attention/CursorAttention`), windows as layers and which one a pet is on (`Surfaces/DesktopScene`: `DesktopScene`, `SurfaceTracker`), vector math, body proportions (`BodyPlan`), follow-the-leader spine (`Spine`), inertial movement (`Locomotion`), procedural legs (`Gait`: trot or crawl, `LimbIK`), the behaviour state machine (`Behaviour/BehaviourMachine`), the whole creature (`GeckoSimulation`) and the vector drawing of the character (`GeckoPainter` on a `GeckoCanvas` protocol). Unit tested. | – |
 | `GeckoRender` | Core Graphics implementation of `GeckoCanvas`, PNG export. | GeckoCore |
 | `Gecko` (app) | Overlay windows, display link frame clock, display geometry, pointer sampling (`CursorTracker`), window list polling (`WindowTracker`), menu bar, settings, self-test. | both |
 | `gecko-preview` | Renders frames offscreen to PNG for design review. | both |
@@ -80,6 +84,19 @@ Tuning constants worth playing with: `CursorAttention.Tuning` (awareness radius 
 - **Staying on screen:** see "Staying on screen" below.
 
 Tuning constants worth playing with: the scan rates in `WindowTracker` (0.25 s idle, 1/30 s after a change); in `BehaviourMachine`: shake-off speed (22 lengths/s, three fast samples, 45% chance), edge-spot share (35%), hide timing; in `GeckoSimulation.checkCover`: 2 s before sneaking out, 4 s before hopping on top.
+
+## The spider
+
+A patient, slightly grumpy homebody. Same art recipe as the gecko: top-down, flat fills, no outlines, a flat black shadow at 16% offset by (0.012 L, −0.02 L), the shared amber cartoon eye (`PetPaint.eye`). Warm grey-brown body, a darker chevron on the round abdomen, lighter leg tips. Every size is a fraction of its body length L (0.45 × the size setting). Eight two-segment legs (`LimbIK`, knees foreshortened as seen from above) on an alternating tetrapod gait (`SpiderGait`: L1 R2 L3 R4, then R1 L2 R3 L4).
+
+- **Where it lives** (`CornerFinder`): a free corner of a display's visible frame (no window over the web's footprint), top corners first; if there is none, the top corner of a big window (just below its title bar); otherwise any screen corner (the web is then behind windows).
+- **States** (`SpiderState`): `walkToCorner` → `building` → `waiting` (in the hub, facing down, legs drawn in, half-lidded, slow breathing, an occasional leg twitch, blinks); `maintenance` (walks out along the strands to re-lay broken ones, or just checks a spoke); `sulk` (a big tear, or the strand it stands on: freezes, drops on a dragline, dangles, climbs back, rebuilds what's missing); `threat` (the pointer lingers next to it: front legs up, then off to the far edge of the web until the pointer has gone); `relocate` (its web destroyed 3 times within 2 minutes, or its window closed: moves to another corner and builds anew). It turns to face a disturbance. Once a web exists it walks only along strands (Dijkstra over the strand graph), except when laying silk across a gap.
+- **Building** takes about 3 minutes at medium size, in nature's order: frame threads between the wall anchors, then the spokes (alternating sides, each walked out from the hub and back), then the capture spiral from the outside in. Strands appear behind the spider as it walks. `--fast-build N` speeds it up.
+- **The web** (`Web/WebSimulation`): ~145 particles, ~280 strands. Verlet integration (damping 0.98, light gravity, 4 relaxation passes, fixed 1/60 s steps). A strand snaps past 60% strain, or when a fast pointer (over 10 L/s) crosses it (segment intersection with the pointer's path since the last frame). A slower pointer only drags the web along a little (never past half the breaking strain), so it stretches and wobbles. Loose ends droop; pieces cut off from every anchor fall and fade. It sleeps after 2 s without movement and is only redrawn when it visibly moves.
+- **Anchors** are stored relative to a screen corner or a window corner (window id). A web in a window follows it while it is dragged (with a wobble; a sharp yank snaps strands). A window dragged across a screen web's anchors catches the strands its edges cross. When the window is gone for 0.75 s (closed, minimised, app quit), the anchors let go and the web falls and fades. Screen webs stay until the app quits; nothing is saved.
+- **Overlay:** the web has its own click-through window covering just the web (a fixed layer, redrawn only when it changes), stacked directly behind the spider's window: behind every window for a screen-corner web on the desktop, just above its window for a window web.
+- **Desktops:** the spider stays home. Its windows stay on their Space, and it is paused while you are on another desktop.
+- **CPU** (M-series, `--selftest`): building at normal speed ~8% of one core (30 fps), waiting with a finished web ~7% (20–30 fps), the synthetic-cursor loop (hover, slow pass, fast cuts, repairs) ~12%, walking to its corner ~12% (60 fps, the first ~10 s).
 
 ## Staying on screen
 
