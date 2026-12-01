@@ -12,6 +12,20 @@ final class SelfTest {
         return i + 1 < args.count ? Double(args[i + 1]) ?? 15 : 15
     }
 
+    /// `--pet gecko|spider` runs the self-test with that pet (not saved).
+    static func requestedPet() -> PetKind? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--pet"), i + 1 < args.count else { return nil }
+        return PetKind(rawValue: args[i + 1])
+    }
+
+    /// `--fast-build [N]`: the spider builds its web N times faster (default 8).
+    static func buildSpeed() -> Double {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--fast-build") else { return 1 }
+        return i + 1 < args.count ? Double(args[i + 1]) ?? 8 : 8
+    }
+
     /// `--seed N` makes runs comparable.
     static func requestedSeed() -> UInt64? {
         let args = CommandLine.arguments
@@ -21,13 +35,21 @@ final class SelfTest {
 
     private let duration: Double
     private let overlay: OverlayController
-    private let simulation: GeckoSimulation
+    private let pet: Pet
+    /// The gecko's simulation (nil for other pets: gecko-only checks are skipped).
+    private let simulation: GeckoSimulation!
+    private var spider: SpiderPet? { pet as? SpiderPet }
     private let start = Date()
     private let cpuStart = SelfTest.cpuSeconds()
     private var dts: [Double] = []
     private var calmFrames = 0
     private var gentleFrames = 0
-    private var stateFrames: [BehaviourState: Int] = [:]
+    private var stateFrames: [String: Int] = [:]
+    /// Per pet state: frames, wall time and CPU time (spider: building / idle / tearing).
+    private var phases: [String: (frames: Int, wall: Double, cpu: Double)] = [:]
+    private var phaseLabel: String?
+    private var phaseStart = (wall: 0.0, cpu: 0.0)
+    private var phaseFrames = 0
     private var lastHead: Vec2?
     private var distance = 0.0
     private var maxStep = 0.0
@@ -65,7 +87,7 @@ final class SelfTest {
     private(set) var dragging = false
 
     func syntheticWindows(dt: Double, screens: [DesktopScreen]) {
-        guard syntheticWindowsOn else { return }
+        guard syntheticWindowsOn, simulation != nil else { return }
         let L = simulation.settings.length
         let head = simulation.locomotion.position
         guard let s = screens.first(where: { $0.frame.contains(head) }) ?? screens.first else { return }
@@ -151,7 +173,7 @@ final class SelfTest {
         guard overlay.windowList.contains(where: \.isVisible) else { return }
         let layer = simulation.drawLayer
         orderChecks += 1
-        if let problem = overlay.stackProblem(for: layer, scene: simulation.surfaces.scene) {
+        if let problem = overlay.stackProblem(for: layer, scene: simulation.surfaces.scene, layerID: "gecko") {
             if orderFailures.count < 5 { orderFailures.append("\(layer): \(problem)") }
         } else {
             orderOK += 1
@@ -162,6 +184,7 @@ final class SelfTest {
 
     func syntheticCursor(dt: Double, screens: [DesktopScreen]) -> CursorInput? {
         guard synthetic else { return nil }
+        if let spider { return spiderCursor(dt: dt, spider: spider, screens: screens) }
         let head = simulation.locomotion.position
         guard let s = screens.first(where: { $0.frame.contains(head) }) ?? screens.first else { return nil }
         synthTime += dt
@@ -193,11 +216,12 @@ final class SelfTest {
                            onSameDisplay: DesktopGeometry.screen(containing: p, in: screens)?.id == s.id)
     }
 
-    init(duration: Double, overlay: OverlayController, simulation: GeckoSimulation, windowTracker: WindowTracker) {
+    init(duration: Double, overlay: OverlayController, pet: Pet, windowTracker: WindowTracker) {
         self.duration = duration
         self.windowTracker = windowTracker
         self.overlay = overlay
-        self.simulation = simulation
+        self.pet = pet
+        self.simulation = (pet as? GeckoPet)?.simulation
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
             MainActor.assumeIsolated { self?.finish() }
         }
@@ -206,16 +230,18 @@ final class SelfTest {
     private var offScreenFrames = 0
     private var maxOffScreen = 0.0
 
-    func recordFrame(dt: Double, activity: GeckoSimulation.Activity, state: BehaviourState) {
+    func recordFrame(dt: Double, activity: PetActivity, label: String) {
+        recordPhase(label)
+        dts.append(dt)
+        if activity == .calm { calmFrames += 1 }
+        if activity == .gentle { gentleFrames += 1 }
+        stateFrames[label, default: 0] += 1
+        guard let simulation else { return }
         if !simulation.isArriving,
            let push = simulation.world.pushInside(simulation.spine.points + simulation.gait.legs.map(\.foot), radius: 0) {
             offScreenFrames += 1
             maxOffScreen = max(maxOffScreen, push.length)
         }
-        dts.append(dt)
-        if activity == .calm { calmFrames += 1 }
-        if activity == .gentle { gentleFrames += 1 }
-        stateFrames[state, default: 0] += 1
         if case .window = simulation.surface { surfaceFrames["window", default: 0] += 1 } else { surfaceFrames["desktop", default: 0] += 1 }
         if !simulation.occluders.isEmpty { hiddenFrames += 1 }
         let head = simulation.locomotion.position
@@ -225,7 +251,7 @@ final class SelfTest {
             maxStep = max(maxStep, d)
             if d > 40, ProcessInfo.processInfo.environment["GECKO_DEBUG_JUMPS"] != nil {
                 print(String(format: "jump %.0f pt at %.2f s in %@ on %@ (window time %.2f)", d, Date().timeIntervalSince(start),
-                             state.rawValue, "\(simulation.surface)", winTime.truncatingRemainder(dividingBy: 14)))
+                             label, "\(simulation.surface)", winTime.truncatingRemainder(dividingBy: 14)))
             }
         }
         lastHead = head
@@ -242,8 +268,15 @@ final class SelfTest {
                             dts.count, Double(dts.count) / wall, pct(0.5) * 1000, pct(0.95) * 1000, (sorted.last ?? 0) * 1000))
         let n = Double(max(1, dts.count))
         lines.append(String(format: "calm frames: %.0f%%  gentle (head only): %.0f%%", Double(calmFrames) / n * 100, Double(gentleFrames) / n * 100))
-        lines.append("states (frames): " + stateFrames.sorted { $0.value > $1.value }.map { "\($0.key.rawValue) \($0.value)" }.joined(separator: ", "))
+        lines.append("pet: \(pet.displayName)")
+        lines.append("states (frames): " + stateFrames.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))
         lines.append(String(format: "cpu: %.1f%% of one core  resident memory: %.1f MB", cpu / wall * 100, Self.residentMB()))
+        recordPhase(nil)
+        for (label, p) in phases.sorted(by: { $0.value.wall > $1.value.wall }) where p.wall > 0.5 {
+            lines.append(String(format: "  phase %@: %.1f s, %.1f fps, cpu %.1f%%", label, p.wall, Double(p.frames) / p.wall, p.cpu / p.wall * 100))
+        }
+        if let spider { lines.append(spider.selfTestReport) }
+        guard let simulation else { finishCommon(&lines); return }
         let entries = simulation.behaviour.entries
         lines.append("cursor: " + (synthetic ? "synthetic" : "real") + ", entries: "
                      + BehaviourState.cursorDriven.map { "\($0.rawValue) \(entries[$0] ?? 0)" }.sorted().joined(separator: ", "))
@@ -261,6 +294,10 @@ final class SelfTest {
                      + ", partly behind windows: \(hiddenFrames)")
         lines.append(String(format: "head travelled: %.0f pt  largest single-frame move: %.1f pt", distance, maxStep))
         lines.append(String(format: "off screen (not walking in): %d frames, at most %.1f pt", offScreenFrames, maxOffScreen))
+        finishCommon(&lines)
+    }
+
+    private func finishCommon(_ lines: inout [String]) {
 
         for w in overlay.windowList {
             lines.append("window #\(w.windowNumber): visible=\(w.isVisible) ignoresMouseEvents=\(w.ignoresMouseEvents) "
@@ -277,6 +314,59 @@ final class SelfTest {
         print(lines.joined(separator: "\n"))
         fflush(stdout)
         NSApp.terminate(nil)
+    }
+
+    /// Splits frames, wall time and CPU time by what the pet is doing.
+    private func recordPhase(_ label: String?) {
+        let now = (wall: Date().timeIntervalSince(start), cpu: Self.cpuSeconds())
+        if label == phaseLabel { phaseFrames += 1; return }
+        if let old = phaseLabel {
+            var p = phases[old] ?? (0, 0, 0)
+            p.frames += phaseFrames
+            p.wall += now.wall - phaseStart.wall
+            p.cpu += now.cpu - phaseStart.cpu
+            phases[old] = p
+        }
+        phaseLabel = label
+        phaseStart = now
+        phaseFrames = 1
+    }
+
+    // `--synthetic-cursor` with the spider: once its web is finished (or 60 s
+    // in), the pointer rests, then hovers at the hub (threat), then makes
+    // slow passes through the web (stretch, no tear), then fast flicks
+    // through it (tears), in a 24 s loop.
+    private var spiderClock = 0.0
+    private func spiderCursor(dt: Double, spider: SpiderPet, screens: [DesktopScreen]) -> CursorInput? {
+        let far = (screens.first?.walkable.center ?? .zero)
+        synthTime += dt
+        var p = far
+        if let web = spider.webBounds, spider.webComplete || synthTime > 60 || spiderClock > 0 {
+            spiderClock += dt
+            let t = spiderClock.truncatingRemainder(dividingBy: 24)
+            let hub = spider.hubPosition ?? web.center
+            let L = spider.bodyLength
+            if t < 6 {
+                p = far
+            } else if t < 10 {          // hover near the hub
+                p = hub + Vec2(0.9 * L, 0.3 * L) + Vec2(sin(3 * t), cos(2 * t)) * 2
+            } else if t < 16 {          // slow pass through the web (about 3 L/s)
+                let u = (t - 10) / 6
+                p = Vec2(web.minX + u * web.width, hub.y + 0.6 * L * sin(u * 6))
+            } else if t < 16.25 {       // fast flick through it
+                let u = (t - 16) / 0.25
+                p = Vec2(web.minX - 20 + u * (web.width + 40), web.maxY - u * web.height)
+            } else {
+                p = far
+            }
+        }
+        if let last = synthLast, dt > 0 {
+            synthStill = p.distance(to: last) > 0.25 ? 0 : synthStill + dt
+            synthVelocity = GMath.damp(synthVelocity, (p - last) / dt, rate: 25, dt: dt)
+            if synthStill > 0.1 { synthVelocity = .zero }
+        }
+        synthLast = p
+        return CursorInput(position: p, velocity: synthVelocity, stillTime: synthStill, onSameDisplay: true)
     }
 
     private static func cpuSeconds() -> Double {

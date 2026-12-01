@@ -23,7 +23,7 @@ import GeckoRender
 ///   one (`AppDelegate.spaceChanged`). Not part of Mission Control or Cmd-`
 ///   cycling, allowed next to full-screen apps.
 final class OverlayWindow: NSWindow {
-    let geckoView = GeckoView()
+    let petView = PetView()
 
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
@@ -37,23 +37,24 @@ final class OverlayWindow: NSWindow {
         isReleasedWhenClosed = false
         isExcludedFromWindowsMenu = true
         animationBehavior = .none  // no fade/zoom when shown, hidden or moved
-        contentView = geckoView
+        contentView = petView
     }
 
     /// Where it was last put in the window stack.
     var placement: OverlayController.Placement?
+    /// The layer version last drawn (fixed layers skip redraws while it holds).
+    var drawnVersion: Int?
 
     // Never take focus away from the user's app.
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
 
-/// Draws the gecko with Core Graphics. Layer-backed and redrawn only when told.
-final class GeckoView: NSView {
-    var pose: GeckoPose?
+/// Draws one pet layer with Core Graphics. Layer-backed and redrawn only when told.
+final class PetView: NSView {
+    var paint: ((GeckoCanvas) -> Void)?
     /// World position of this view's bottom-left corner.
     var worldOrigin = Vec2.zero
-    var painter = GeckoPainter()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -72,40 +73,55 @@ final class GeckoView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let pose, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard let paint, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
         ctx.translateBy(x: -worldOrigin.x, y: -worldOrigin.y)
-        painter.paint(pose, on: CGCanvas(context: ctx))
+        paint(CGCanvas(context: ctx))
     }
 }
 
-/// Keeps one small overlay window per display and moves it with the gecko.
+/// Keeps small overlay windows for the pet: for every layer (the creature,
+/// a web) one window per display, each just large enough for that layer.
 ///
 /// Design choice: instead of a full-screen transparent window per display we
-/// use a window just large enough for the gecko. Full-screen transparent
+/// use a window just large enough for the drawing. Full-screen transparent
 /// windows cost tens of MB of backing store per display and are composited
-/// every frame. A gecko-sized window is cheap.
+/// every frame. A gecko-sized one is cheap.
 ///
 /// A window is clipped to its display so it never straddles two screens. With
 /// "Displays have separate Spaces" (the macOS default) a straddling window
 /// would only appear on one of them, cutting the gecko in half at the seam.
+///
+/// Layers come front to back. When two layers share a draw layer, the later
+/// one is ordered directly behind the earlier one on the same display, so a
+/// spider stays in front of its web wherever both are in the window stack.
 @MainActor
 final class OverlayController {
-    private var windows: [CGDirectDisplayID: OverlayWindow] = [:]
+    /// layer id → display → window.
+    private var windows: [String: [CGDirectDisplayID: OverlayWindow]] = [:]
     private(set) var isVisible = true
 
     func setVisible(_ visible: Bool) {
         isVisible = visible
-        if !visible { windows.values.forEach { $0.orderOut(nil) } }
+        if !visible { allWindows.forEach { $0.orderOut(nil) } }
     }
 
     /// Drops windows for displays that no longer exist.
     func syncDisplays(_ screens: [DesktopScreen]) {
         let ids = Set(screens.map(\.id))
-        for (id, w) in windows where !ids.contains(id) {
-            w.orderOut(nil)
-            windows[id] = nil
+        for layer in windows.keys {
+            for (id, w) in windows[layer]! where !ids.contains(id) {
+                w.orderOut(nil)
+                windows[layer]![id] = nil
+            }
         }
+    }
+
+    /// Tears down every window (switching to another pet).
+    func removeAll() {
+        allWindows.forEach { $0.orderOut(nil) }
+        windows = [:]
+        placedGeneration = [:]
     }
 
     /// Where an overlay window goes in the window stack.
@@ -121,45 +137,69 @@ final class OverlayController {
         case below(UInt32)
         /// Normal level, behind every window.
         case back
+        /// Directly behind another overlay window of ours (the pet's layer in
+        /// front of this one), at that window's level.
+        case behindOverlay(Int, floating: Bool)
     }
 
     /// Bumped by the caller whenever the window stack may have changed, so
     /// the overlay re-places itself even if its own layer didn't change.
-    private var placedGeneration: [CGDirectDisplayID: Int] = [:]
+    private var placedGeneration: [String: Int] = [:]
     /// Windows left on the previous Space, closed once its slide-out is over.
     private var retiring: [OverlayWindow] = []
 
     /// - Parameters:
-    ///   - layer: where the gecko is in the window stack.
-    ///   - scene: the windows, to find the one in front of the gecko's.
+    ///   - layers: the pet's layers, front to back.
+    ///   - scene: the windows, to find the one in front of the pet's.
     ///   - generation: changes whenever the window stack changed.
     ///   - reassert: re-place the window even if nothing seems to have
     ///     changed (while a mouse button is held, windows get raised).
-    func render(_ pose: GeckoPose, screens: [DesktopScreen], layer: DrawLayer = .top, scene: DesktopScene = .empty,
+    func render(_ layers: [PetLayer], screens: [DesktopScreen], scene: DesktopScene = .empty,
                 generation: Int = 0, reassert: Bool = false) {
         guard isVisible else { return }
-        let box = pose.bounds
+        // Layers that went away (a faded web) lose their windows.
+        let ids = Set(layers.map(\.id))
+        for (id, ws) in windows where !ids.contains(id) {
+            ws.values.forEach { $0.orderOut(nil) }
+            windows[id] = nil
+        }
         for screen in screens {
-            guard let part = box.intersection(screen.frame) else {
-                windows[screen.id]?.orderOut(nil)
-                windows[screen.id]?.placement = nil
-                continue
-            }
-            let window = windows[screen.id] ?? makeWindow(for: screen.id)
-            let frame = Self.windowFrame(current: window.frame, needed: part.cg.integral, screen: screen.frame.cg)
-            window.geckoView.pose = pose
-            window.geckoView.worldOrigin = Vec2(frame.origin)
-            if window.frame != frame { window.setFrame(frame, display: false) }
-            window.geckoView.needsDisplay = true
-            let placement: Placement = switch layer {
-            case .top: .floating
-            case .above(let id):
-                if let i = scene.index(of: id), i > 0 { .below(scene.windows[i - 1].id) } else { .above(id) }
-            case .desktop: .back
-            }
-            if reassert || placement != window.placement || placedGeneration[screen.id] != generation || !window.isVisible {
-                place(window, placement)
-                placedGeneration[screen.id] = generation
+            var previous: (layer: DrawLayer, window: OverlayWindow, replaced: Bool)?
+            for layer in layers {
+                let key = "\(layer.id)#\(screen.id)"
+                guard let part = layer.bounds.intersection(screen.frame) else {
+                    windows[layer.id]?[screen.id]?.orderOut(nil)
+                    windows[layer.id]?[screen.id]?.placement = nil
+                    continue
+                }
+                let window = windows[layer.id]?[screen.id] ?? makeWindow(layer.id, screen.id)
+                let frame = Self.windowFrame(current: window.frame, needed: part.cg.integral, screen: screen.frame.cg)
+                let moved = window.frame != frame
+                window.petView.paint = layer.paint
+                window.petView.worldOrigin = Vec2(frame.origin)
+                if moved { window.setFrame(frame, display: false) }
+                if moved || layer.kind == .moving || window.drawnVersion != layer.version {
+                    window.petView.needsDisplay = true
+                    window.drawnVersion = layer.version
+                }
+                var placement: Placement = switch layer.drawLayer {
+                case .top: .floating
+                case .above(let id):
+                    if let i = scene.index(of: id), i > 0 { .below(scene.windows[i - 1].id) } else { .above(id) }
+                case .desktop: .back
+                }
+                var force = false
+                if let p = previous, p.layer == layer.drawLayer, p.window.isVisible {
+                    placement = .behindOverlay(p.window.windowNumber, floating: layer.drawLayer == .top)
+                    force = p.replaced
+                }
+                var replaced = false
+                if force || reassert || placement != window.placement || placedGeneration[key] != generation || !window.isVisible {
+                    place(window, placement)
+                    placedGeneration[key] = generation
+                    replaced = true
+                }
+                previous = (layer.drawLayer, window, replaced)
             }
         }
     }
@@ -178,6 +218,9 @@ final class OverlayController {
         case .back:
             w.level = .normal
             w.order(.below, relativeTo: 0)
+        case .behindOverlay(let number, let floating):
+            w.level = floating ? .floating : .normal
+            w.order(.below, relativeTo: number)
         }
         w.placement = p
     }
@@ -185,10 +228,10 @@ final class OverlayController {
     /// Checks the real window stack: is the overlay where `layer` says?
     /// Only windows in `scene` count (invisible helper windows, like a
     /// full-screen app's transparent title bar, don't). Nil when it is (or
-    /// nothing is shown), otherwise what's wrong.
-    func stackProblem(for layer: DrawLayer, scene: DesktopScene) -> String? {
+    /// nothing is shown), otherwise what's wrong. Looks at the front layer's windows.
+    func stackProblem(for layer: DrawLayer, scene: DesktopScene, layerID: String) -> String? {
         let relevant = Set(scene.windows.map { Int($0.id) })
-        let ours = Set(windows.values.filter(\.isVisible).map(\.windowNumber))
+        let ours = Set((windows[layerID] ?? [:]).values.filter(\.isVisible).map(\.windowNumber))
         guard !ours.isEmpty else { return nil }
         let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         let stack = info.compactMap { d -> (id: Int, layer: Int)? in
@@ -213,14 +256,22 @@ final class OverlayController {
     /// The overlay on `display` is on another Space than the one showing now
     /// (the user switched desktops). Nil when it isn't shown.
     func isLeftBehind(on display: CGDirectDisplayID) -> Bool? {
-        guard let w = windows[display], w.isVisible else { return nil }
+        let shown = windows.values.compactMap { $0[display] }.filter(\.isVisible)
+        guard let w = shown.first else { return nil }
         return !w.isOnActiveSpace
+    }
+
+    /// Any overlay window is on the active Space (nil: none is shown).
+    func isOnActiveSpace() -> Bool? {
+        let shown = allWindows.filter(\.isVisible)
+        guard !shown.isEmpty else { return nil }
+        return shown.contains { $0.isOnActiveSpace }
     }
 
     /// Leaves the current windows on the Space they belong to (they finish
     /// sliding out with it) and starts fresh ones on the active Space.
     func abandonSpace() {
-        let old = Array(windows.values)
+        let old = allWindows
         windows = [:]
         placedGeneration = [:]
         retiring += old
@@ -233,7 +284,7 @@ final class OverlayController {
         }
     }
 
-    /// Keeps the current frame while the gecko fits inside it, otherwise a
+    /// Keeps the current frame while the drawing fits inside it, otherwise a
     /// new frame with some slack, its size rounded up to a coarse grid. The
     /// window is then mostly just moved, and resized (which reallocates its
     /// backing store) only now and then. Whole points keep it on the pixel
@@ -250,12 +301,16 @@ final class OverlayController {
         return f.intersection(screen)
     }
 
-    private func makeWindow(for id: CGDirectDisplayID) -> OverlayWindow {
+    private func makeWindow(_ layer: String, _ display: CGDirectDisplayID) -> OverlayWindow {
         let w = OverlayWindow()
-        windows[id] = w
+        windows[layer, default: [:]][display] = w
         return w
     }
 
+    private var allWindows: [OverlayWindow] { windows.values.flatMap { $0.values } }
+
     /// Diagnostics for the self-test.
-    var windowList: [OverlayWindow] { Array(windows.values) }
+    var windowList: [OverlayWindow] { allWindows }
+    /// The windows of one layer (self-test).
+    func windows(of layer: String) -> [OverlayWindow] { Array((windows[layer] ?? [:]).values) }
 }

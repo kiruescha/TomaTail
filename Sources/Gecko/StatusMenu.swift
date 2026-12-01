@@ -26,7 +26,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     // Rebuilt each time it opens so checkmarks and titles are current.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        menu.addItem(action(settings.isVisible ? "Hide Gecko" : "Show Gecko", #selector(toggleVisible), key: "g"))
+        let name = settings.pet.displayName
+        menu.addItem(action(settings.isVisible ? "Hide \(name)" : "Show \(name)", #selector(toggleVisible), key: "g"))
         let pause = action(isPaused ? "Resume Moving" : "Pause Moving", #selector(togglePause))
         pause.isEnabled = settings.isVisible
         menu.addItem(pause)
@@ -46,6 +47,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             }
         }
         menu.addItem(.separator())
+        menu.addItem(submenu("Pet", PetKind.allCases.map { ($0.displayName, $0 == settings.pet, $0.rawValue) },
+                             #selector(pickPet(_:))))
         menu.addItem(submenu("Size", AppSettings.Size.allCases.map { ($0.title, $0 == settings.size, $0.rawValue) },
                              #selector(pickSize(_:))))
         menu.addItem(submenu("Animation Speed", AppSettings.Speed.allCases.map { ($0.title, $0 == settings.speed, $0.rawValue) },
@@ -83,6 +86,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func pickSize(_ sender: NSMenuItem) {
         guard let s = (sender.representedObject as? String).flatMap(AppSettings.Size.init(rawValue:)) else { return }
         settings.size = s; onChange?(settings)
+    }
+
+    @objc private func pickPet(_ sender: NSMenuItem) {
+        guard let p = (sender.representedObject as? String).flatMap(PetKind.init(rawValue:)), p != settings.pet else { return }
+        settings.pet = p; onChange?(settings)
     }
 
     @objc private func pickSpeed(_ sender: NSMenuItem) {

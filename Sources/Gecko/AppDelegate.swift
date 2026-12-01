@@ -5,7 +5,9 @@ import GeckoCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings = AppSettings.load()
     private var screens: [DesktopScreen] = []
-    private var simulation: GeckoSimulation!
+    /// The one creature on screen (the gecko or the spider).
+    private var pet: Pet!
+    private var gecko: GeckoPet? { pet as? GeckoPet }
     private let overlay = OverlayController()
     private let clock = FrameClock()
     private let cursorTracker = CursorTracker()
@@ -15,6 +17,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menu: StatusMenu?
     private var currentScreenID: CGDirectDisplayID?
     private var selfTest: SelfTest?
+    /// A pet that stays home (the spider) while the user is on another desktop:
+    /// its windows stay on its own Space and it isn't updated until they show again.
+    private var petAway = false
+    /// `--pet gecko|spider` (self-test): overrides the saved choice without saving it.
+    private let petOverride = SelfTest.requestedPet()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Menu bar app: no Dock icon, no main window. (The .app bundle also sets
@@ -22,14 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         screens = DesktopGeometry.screens()
-        let main = screens.first { $0.screen == NSScreen.main } ?? screens.first
-        simulation = GeckoSimulation(settings: simSettings(), world: world(),
-                                     start: main?.walkable.center,
-                                     seed: SelfTest.requestedSeed() ?? UInt64.random(in: 1...UInt64.max))
+        pet = makePet(petOverride ?? settings.pet)
 
         let menu = StatusMenu(settings: settings)
         menu.onChange = { [weak self] in self?.apply($0) }
-        menu.onPauseToggle = { [weak self] in self?.simulation.isPaused = $0 }
+        menu.onPauseToggle = { [weak self] in self?.pet.isPaused = $0 }
         menu.onRequestAccessibility = { [weak self] in
             AccessibilityWatcher.requestAccess()
             self?.accessibility.followFrontmost()
@@ -43,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         apply(settings)
 
         if let seconds = SelfTest.requestedDuration() {
-            selfTest = SelfTest(duration: seconds, overlay: overlay, simulation: simulation, windowTracker: windowTracker)
+            selfTest = SelfTest(duration: seconds, overlay: overlay, pet: pet, windowTracker: windowTracker)
             selfTest?.windowReport = { [windowTracker] in
                 String(format: "windows: %d on screen, %d scans (avg %.2f ms, median %.2f ms, max %.1f ms), %d single-window refreshes",
                        windowTracker.scene.windows.count, windowTracker.scans, windowTracker.averageScanMilliseconds,
@@ -52,34 +56,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A new pet in the middle of the main display.
+    private func makePet(_ kind: PetKind) -> Pet {
+        let main = screens.first { $0.screen == NSScreen.main } ?? screens.first
+        let seed = SelfTest.requestedSeed() ?? UInt64.random(in: 1...UInt64.max)
+        switch kind {
+        case .gecko:
+            return GeckoPet(simulation: GeckoSimulation(settings: simSettings(), world: world(),
+                                                        start: main?.walkable.center, seed: seed))
+        case .spider:
+            return SpiderPet(length: settings.size.length, speedMultiplier: settings.speed.multiplier,
+                             displays: screens.map(\.walkable), start: main?.walkable.center, seed: seed,
+                             buildSpeed: SelfTest.buildSpeed())
+        }
+    }
+
+    /// Tears down the old pet's windows and puts the new one on screen.
+    private func switchPet(to kind: PetKind) {
+        overlay.removeAll()
+        let paused = pet.isPaused
+        pet = makePet(kind)
+        pet.isPaused = paused
+        petAway = false
+        currentScreenID = nil
+    }
+
     // MARK: Frame loop
 
     private func frame(_ dt: Double) {
+        guard !petAway else { clock.stop(); return }
         let cursor = selfTest?.syntheticCursor(dt: dt, screens: screens)
-            ?? cursorTracker.sample(dt: dt, gecko: simulation.locomotion.position, screens: screens)
+            ?? cursorTracker.sample(dt: dt, gecko: pet.focus, screens: screens)
         selfTest?.syntheticWindows(dt: dt, screens: screens)
         var scene: DesktopScene?
         if settings.interactsWithWindows {
             let down = NSEvent.pressedMouseButtons & 1 != 0
-            scene = windowTracker.update(dt: dt, riding: simulation.surface, mouseDown: down || selfTest?.dragging == true,
+            let riding = gecko?.simulation.surface ?? (pet as? SpiderPet)?.homeSurface ?? .desktop
+            scene = windowTracker.update(dt: dt, riding: riding, mouseDown: down || selfTest?.dragging == true,
                                          cursor: down ? DesktopGeometry.cursorLocation() : nil)
         }
-        simulation.step(dt: dt, cursor: cursor, scene: scene)
-        let pose = simulation.pose()
-        let layer = scene == nil ? DrawLayer.top : simulation.drawLayer
-        overlay.render(pose, screens: screens, layer: layer, scene: simulation.surfaces.scene, generation: windowTracker.generation,
-                       reassert: windowTracker.isHeld)
-        if scene != nil { watchStack(layer: layer, dt: dt) }
-        let activity = simulation.activity
+        pet.update(dt: dt, context: PetContext(cursor: cursor, scene: scene, displays: screens.map(\.walkable)))
+        let layers = pet.layers
+        overlay.render(layers, screens: screens, scene: gecko?.simulation.surfaces.scene ?? scene ?? .empty,
+                       generation: windowTracker.generation, reassert: windowTracker.isHeld)
+        if scene != nil, let front = layers.first { watchStack(layer: front.drawLayer, layerID: front.id, dt: dt) }
+        let activity = pet.activity
         clock.setActivity(activity)
-        followGeckoWithClock(pose)
-        selfTest?.recordFrame(dt: dt, activity: activity, state: simulation.state)
+        followPetWithClock()
+        selfTest?.recordFrame(dt: dt, activity: activity, label: pet.statusLabel)
     }
 
-    /// Keeps the display link on the display under the gecko's head.
-    private func followGeckoWithClock(_ pose: GeckoPose) {
-        guard let head = pose.body.first?.point,
-              let s = screens.first(where: { $0.frame.contains(head) }), s.id != currentScreenID else { return }
+    /// Keeps the display link on the display under the pet (the gecko's head).
+    private func followPetWithClock() {
+        let head = gecko?.head ?? pet.focus
+        guard let s = screens.first(where: { $0.frame.contains(head) }), s.id != currentScreenID else { return }
         currentScreenID = s.id
         clock.start(on: s.screen)
     }
@@ -93,11 +123,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func world() -> World { World(areas: screens.map(\.walkable)) }
 
     private func apply(_ new: AppSettings) {
+        let switching = petOverride == nil && new.pet != pet.kind
         settings = new
         settings.save()
         menu?.settings = new
-        simulation.setSettings(simSettings())
-        simulation.followsCursor = new.followsCursor
+        if switching { switchPet(to: new.pet) }
+        pet.configure(length: settings.size.length, speedMultiplier: settings.speed.multiplier)
+        pet.followsCursor = new.followsCursor
         overlay.setVisible(new.isVisible)
         if new.isVisible {
             currentScreenID = nil
@@ -136,27 +168,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var heldTime = -1.0
     private var nextStackCheck = 0.0
 
-    /// Diagnostics: around clicks near the gecko, check the real window stack
+    /// Diagnostics: around clicks near the pet, check the real window stack
     /// a moment after mouse-down and twice a second while held, and log
     /// anything out of place to ~/Library/Logs/Gecko.log.
-    private func watchStack(layer: DrawLayer, dt: Double) {
+    private func watchStack(layer: DrawLayer, layerID: String, dt: Double) {
         guard windowTracker.isHeld else { heldTime = -1; return }
+        let scene = gecko?.simulation.surfaces.scene ?? windowTracker.scene
         if heldTime < 0 {
             heldTime = 0
             nextStackCheck = 0.1
             let cursor = DesktopGeometry.cursorLocation()
-            let near = cursor.distance(to: simulation.locomotion.position) < 4 * simulation.settings.length
-                || simulation.surfaces.scene.frontmost(at: cursor) == simulation.surface
+            let length = settings.size.length
+            let near = cursor.distance(to: pet.focus) < 4 * length
+                || (gecko.map { scene.frontmost(at: cursor) == $0.simulation.surface } ?? false)
             guard near else { nextStackCheck = .infinity; return }
-            let s = simulation.surfaces.scene
-            DebugLog.write("Mouse down near the gecko: on \(simulation.surface), layer \(layer), "
-                           + "stack \(s.windows.prefix(4).map { s.walls.contains($0.id) ? "\($0.id)(wall)" : "\($0.id)" })")
+            let where_ = gecko.map { "on \($0.simulation.surface), " } ?? ""
+            DebugLog.write("Mouse down near the \(pet.displayName.lowercased()): \(where_)layer \(layer), "
+                           + "stack \(scene.windows.prefix(4).map { scene.walls.contains($0.id) ? "\($0.id)(wall)" : "\($0.id)" })")
             return
         }
         heldTime += dt
         guard heldTime >= nextStackCheck else { return }
         nextStackCheck = heldTime + 0.5
-        if let problem = overlay.stackProblem(for: layer, scene: simulation.surfaces.scene) {
+        if let problem = overlay.stackProblem(for: layer, scene: scene, layerID: layerID) {
             DebugLog.write(String(format: "Stack problem %.2f s after mouse-down: ", heldTime) + problem)
         }
     }
@@ -164,9 +198,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The gecko's overlay belongs to one Space, so during a swipe it slides
     /// away with the old desktop. Once the new desktop shows, the gecko walks
     /// in from the side of the desktop it left (`DesktopSwitch.entersFromRight`).
+    /// A pet that stays home (the spider) keeps its windows on its own Space
+    /// and is paused until its desktop shows again.
     private func spaceChanged(retry: Int = 0) {
         windowTracker.nudge()
-        guard let screen = DesktopGeometry.screen(containing: simulation.locomotion.position, in: screens) else { return }
+        if petAway {
+            guard overlay.isOnActiveSpace() == true else { return }
+            petAway = false
+            DebugLog.write("Space changed: back on the \(pet.displayName.lowercased())'s desktop")
+            currentScreenID = nil
+            if settings.isVisible { frame(0) }
+            return
+        }
+        guard let screen = DesktopGeometry.screen(containing: pet.focus, in: screens) else { return }
         let (direction, detail) = spaceDirection.update(display: screen.id)
         // The Space list can lag the notification a little: look again shortly.
         if direction == 0, retry < 3 {
@@ -180,8 +224,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DebugLog.write("Space changed: \(detail), direction \(direction), overlay left behind \(String(describing: leftBehind)), "
                        + "enters from the \(fromRight ? "right" : "left")")
         guard settings.isVisible, leftBehind == true else { return }
+        guard pet.desktopSwitched(to: screen.walkable, fromRight: fromRight) else {
+            petAway = true
+            clock.stop()
+            DebugLog.write("The \(pet.displayName.lowercased()) stays home on its own desktop")
+            return
+        }
         overlay.abandonSpace()
-        simulation.walkIn(to: screen.walkable, fromRight: fromRight)
         currentScreenID = nil
         frame(0)
     }
@@ -190,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         screens = DesktopGeometry.screens()
         windowTracker.displays = screens.map(\.walkable)
         overlay.syncDisplays(screens)
-        simulation.setWorld(world())
+        pet.setDisplays(screens.map(\.walkable))
         currentScreenID = nil
         if settings.isVisible { frame(0) }
     }

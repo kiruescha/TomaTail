@@ -1,4 +1,5 @@
 import Foundation
+import GeckoCore
 
 /// User preferences, persisted in UserDefaults.
 struct AppSettings: Equatable {
@@ -19,6 +20,8 @@ struct AppSettings: Equatable {
     var followsCursor = true
     /// Phase 4: the gecko climbs onto, rides, hides behind and peeks around windows.
     var interactsWithWindows = true
+    /// Which creature lives on the desktop (one at a time).
+    var pet: PetKind = .gecko
 
     private static let defaults = UserDefaults.standard
 
@@ -29,6 +32,7 @@ struct AppSettings: Equatable {
         if defaults.object(forKey: "visible") != nil { s.isVisible = defaults.bool(forKey: "visible") }
         if defaults.object(forKey: "followCursor") != nil { s.followsCursor = defaults.bool(forKey: "followCursor") }
         if defaults.object(forKey: "windowAware") != nil { s.interactsWithWindows = defaults.bool(forKey: "windowAware") }
+        if let v = defaults.string(forKey: "pet").flatMap(PetKind.init(rawValue:)) { s.pet = v }
         return s
     }
 
@@ -38,5 +42,6 @@ struct AppSettings: Equatable {
         Self.defaults.set(isVisible, forKey: "visible")
         Self.defaults.set(followsCursor, forKey: "followCursor")
         Self.defaults.set(interactsWithWindows, forKey: "windowAware")
+        Self.defaults.set(pet.rawValue, forKey: "pet")
     }
 }
