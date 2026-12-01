@@ -179,6 +179,14 @@ public struct Gait: Sendable {
     }
 
     /// Plants every foot where it is (re-gripping after a fall).
+    /// Moves every foot rigidly (the gecko is carried by a moving window).
+    public mutating func translate(by d: Vec2) {
+        for i in legs.indices {
+            legs[i].foot += d
+            legs[i].stepStart += d
+        }
+    }
+
     public mutating func plantAll() {
         for i in legs.indices {
             legs[i].stepStart = legs[i].foot

@@ -17,6 +17,8 @@ struct AppSettings: Equatable {
     var isVisible = true
     /// Phase 3: the gecko notices, watches, follows and pounces at the pointer.
     var followsCursor = true
+    /// Phase 4: the gecko climbs onto, rides, hides behind and peeks around windows.
+    var interactsWithWindows = true
 
     private static let defaults = UserDefaults.standard
 
@@ -26,6 +28,7 @@ struct AppSettings: Equatable {
         if let v = defaults.string(forKey: "speed").flatMap(Speed.init(rawValue:)) { s.speed = v }
         if defaults.object(forKey: "visible") != nil { s.isVisible = defaults.bool(forKey: "visible") }
         if defaults.object(forKey: "followCursor") != nil { s.followsCursor = defaults.bool(forKey: "followCursor") }
+        if defaults.object(forKey: "windowAware") != nil { s.interactsWithWindows = defaults.bool(forKey: "windowAware") }
         return s
     }
 
@@ -34,5 +37,6 @@ struct AppSettings: Equatable {
         Self.defaults.set(speed.rawValue, forKey: "speed")
         Self.defaults.set(isVisible, forKey: "visible")
         Self.defaults.set(followsCursor, forKey: "followCursor")
+        Self.defaults.set(interactsWithWindows, forKey: "windowAware")
     }
 }

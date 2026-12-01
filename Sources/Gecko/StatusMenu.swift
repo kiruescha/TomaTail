@@ -2,7 +2,7 @@ import AppKit
 import GeckoCore
 import GeckoRender
 
-/// Menu bar item. The window interaction toggle arrives with Phase 4.
+/// Menu bar item.
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
     var settings: AppSettings
@@ -32,6 +32,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let follow = action("Follow Cursor", #selector(toggleFollowCursor))
         follow.state = settings.followsCursor ? .on : .off
         menu.addItem(follow)
+        let windows = action("Interact with Windows", #selector(toggleWindows))
+        windows.state = settings.interactsWithWindows ? .on : .off
+        menu.addItem(windows)
         menu.addItem(.separator())
         menu.addItem(submenu("Size", AppSettings.Size.allCases.map { ($0.title, $0 == settings.size, $0.rawValue) },
                              #selector(pickSize(_:))))
@@ -61,6 +64,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func toggleVisible() { settings.isVisible.toggle(); onChange?(settings) }
+    @objc private func toggleWindows() { settings.interactsWithWindows.toggle(); onChange?(settings) }
     @objc private func toggleFollowCursor() { settings.followsCursor.toggle(); onChange?(settings) }
     @objc private func togglePause() { isPaused.toggle(); onPauseToggle?(isPaused) }
     @objc private func quit() { NSApp.terminate(nil) }

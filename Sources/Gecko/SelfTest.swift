@@ -41,6 +41,9 @@ final class SelfTest {
     private var synthVelocity = Vec2.zero
     private var synthStill = 0.0
     private var synthAnchor: Vec2?
+    var windowReport: (() -> String)?
+    private var surfaceFrames: [String: Int] = [:]
+    private var hiddenFrames = 0
 
     func syntheticCursor(dt: Double, screens: [DesktopScreen]) -> CursorInput? {
         guard synthetic else { return nil }
@@ -89,6 +92,8 @@ final class SelfTest {
         if activity == .calm { calmFrames += 1 }
         if activity == .gentle { gentleFrames += 1 }
         stateFrames[state, default: 0] += 1
+        if case .window = simulation.surface { surfaceFrames["window", default: 0] += 1 } else { surfaceFrames["desktop", default: 0] += 1 }
+        if !simulation.occluders.isEmpty { hiddenFrames += 1 }
         let head = simulation.locomotion.position
         if let last = lastHead {
             let d = head.distance(to: last)
@@ -114,6 +119,9 @@ final class SelfTest {
         let entries = simulation.behaviour.entries
         lines.append("cursor: " + (synthetic ? "synthetic" : "real") + ", entries: "
                      + BehaviourState.cursorDriven.map { "\($0.rawValue) \(entries[$0] ?? 0)" }.sorted().joined(separator: ", "))
+        if let w = windowReport?() { lines.append(w) }
+        lines.append("surface (frames): " + surfaceFrames.map { "\($0.key) \($0.value)" }.sorted().joined(separator: ", ")
+                     + ", partly behind windows: \(hiddenFrames)")
         lines.append(String(format: "head travelled: %.0f pt  largest single-frame move: %.1f pt", distance, maxStep))
 
         for w in overlay.windowList {

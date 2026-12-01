@@ -19,6 +19,8 @@ import GeckoRender
 //   states/cursor-<scenario>.png – Phase 3 cursor scenarios with a scripted
 //                        pointer (red ring): notice, approach, watch, follow,
 //                        startle, pounce
+//   states/window-<scenario>.png – Phase 4 window scenarios: hide (and peek),
+//                        ride, covered (sneaks out), closed (drops)
 
 let args = CommandLine.arguments
 let out = URL(fileURLWithPath: args.count > 1 ? args[1] : "preview", isDirectory: true)
@@ -29,6 +31,7 @@ if args.contains("--bench") {
 if args.contains("--states") {
     renderStateSheets(to: out.appendingPathComponent("states", isDirectory: true))
     renderCursorSheets(to: out.appendingPathComponent("states", isDirectory: true))
+    renderWindowSheets(to: out.appendingPathComponent("states", isDirectory: true))
     exit(0)
 }
 let seconds = args.count > 2 ? Double(args[2]) ?? 12 : 12
@@ -195,6 +198,66 @@ func renderCursorSheets(to dir: URL) {
         }
         if let img { ImageExport.writePNG(img, to: dir.appendingPathComponent("cursor-\(name).png")) }
         print("cursor-\(name): " + visited.map(\.rawValue).joined(separator: " → "))
+    }
+}
+
+/// Window scenarios (Phase 4): windows drawn as plain panels, the gecko
+/// painted at its layer (windows in front of it painted over it).
+/// states/window-<name>.png, 8 frames each.
+func rectPath(_ r: Rect) -> GPath {
+    var p = GPath.polyline([Vec2(r.minX, r.minY), Vec2(r.maxX, r.minY), Vec2(r.maxX, r.maxY), Vec2(r.minX, r.maxY)])
+    p.close()
+    return p
+}
+
+func renderWindowSheets(to dir: URL) {
+    let painter = GeckoPainter()
+    let bg = RGBA(0.80, 0.84, 0.88)
+    let L = 110.0
+    let world = World(areas: [Rect(x: 0, y: 0, width: 1600, height: 1000)])
+    let main = Rect(x: 600, y: 250, width: 700, height: 500)
+    func scene(_ f: Rect) -> DesktopScene { DesktopScene(windows: [SceneWindow(id: 1, frame: f)]) }
+    // (name, start, state to force, span, scene script)
+    let scenarios: [(String, Vec2, BehaviourState?, Double, (Double) -> DesktopScene)] = [
+        ("hide", Vec2(350, 500), .hide, 22, { _ in scene(main) }),
+        ("ride", Vec2(900, 500), .idle, 2.4, { t in var f = main; f.origin += Vec2(-260, -60) * min(t, 1.6); return scene(f) }),
+        ("covered", Vec2(500, 500), .idle, 6, { t in t < 0.5 ? .empty : scene(Rect(x: 250, y: 250, width: 600, height: 500)) }),
+        ("closed", Vec2(900, 500), .idle, 2.4, { t in t < 0.5 ? scene(main) : .empty }),
+    ]
+    for (name, start, state, span, script) in scenarios {
+        let sim = GeckoSimulation(settings: .init(length: L), world: world, start: start, heading: 0, seed: 5)
+        sim.step(dt: 1.0 / 60, scene: script(0))
+        if let state { sim.force(state) }
+        var t = 0.0
+        var visited: [BehaviourState] = [sim.state]
+        var frames: [(GeckoPose, DesktopScene, Surface)] = []
+        let n = Int(span * 60)
+        for f in 0..<n {
+            if f % max(1, n / 8) == 0, frames.count < 8 { frames.append((sim.pose(), sim.surfaces.scene, sim.surfaces.drawSurface)) }
+            t += 1.0 / 60
+            sim.step(dt: 1.0 / 60, scene: script(t))
+            if visited.last != sim.state { visited.append(sim.state) }
+        }
+        // Each tile shows the whole 1600×1000 desktop, scaled down.
+        let tileW = 1600.0, tileH = 1000.0
+        let sheet = Rect(x: 0, y: 0, width: tileW * 4, height: tileH * 2)
+        let img = ImageExport.render(area: sheet, scale: 0.4, background: RGBA(1, 1, 1)) { canvas in
+            for (i, (pose, sc, layer)) in frames.enumerated() {
+                let d = Vec2(Double(i % 4) * tileW, Double(1 - i / 4) * tileH)
+                canvas.fill(rectPath(Rect(x: d.x + 8, y: d.y + 8, width: tileW - 16, height: tileH - 16)), color: bg)
+                let depth = sc.depth(of: layer)
+                func panel(_ w: SceneWindow) {
+                    let r = Rect(x: w.frame.minX + d.x, y: w.frame.minY + d.y, width: w.frame.width, height: w.frame.height)
+                    canvas.fill(rectPath(r), color: RGBA(0.97, 0.97, 0.96))
+                    canvas.fill(rectPath(Rect(x: r.minX, y: r.maxY - 28, width: r.width, height: 28)), color: RGBA(0.88, 0.88, 0.87))
+                }
+                for w in sc.windows.dropFirst(depth).reversed() { panel(w) }  // behind the gecko
+                painter.paint(shift(pose, by: d), on: canvas)
+                for w in sc.windows.prefix(depth).reversed() { panel(w) }      // in front of it
+            }
+        }
+        if let img { ImageExport.writePNG(img, to: dir.appendingPathComponent("window-\(name).png")) }
+        print("window-\(name): " + visited.map(\.rawValue).joined(separator: " → ") + ", ends on \(sim.surface)")
     }
 }
 

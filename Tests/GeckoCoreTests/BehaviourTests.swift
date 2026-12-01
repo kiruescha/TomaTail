@@ -40,7 +40,8 @@ final class BehaviourTests: XCTestCase {
             for (s, t) in longest { XCTAssertLessThan(t, 50, "stuck in \(s) for \(t) s (seed \(seed))") }
         }
         // Cursor-driven states need a pointer; CursorBehaviourTests covers them.
-        XCTAssertEqual(Set(BehaviourState.allCases).subtracting(BehaviourState.cursorDriven).subtracting(seen), [],
+        XCTAssertEqual(Set(BehaviourState.allCases).subtracting(BehaviourState.cursorDriven)
+                        .subtracting(BehaviourState.windowDriven).subtracting(seen), [],
                        "never reached")
         XCTAssertTrue(seen.isDisjoint(with: BehaviourState.cursorDriven), "cursor state without a cursor")
     }

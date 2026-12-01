@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let overlay = OverlayController()
     private let clock = FrameClock()
     private let cursorTracker = CursorTracker()
+    private let windowTracker = WindowTracker()
     private var menu: StatusMenu?
     private var currentScreenID: CGDirectDisplayID?
     private var selfTest: SelfTest?
@@ -35,6 +36,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if let seconds = SelfTest.requestedDuration() {
             selfTest = SelfTest(duration: seconds, overlay: overlay, simulation: simulation)
+            selfTest?.windowReport = { [windowTracker] in
+                String(format: "windows: %d on screen, %d scans (avg %.2f ms, median %.2f ms, max %.1f ms), %d single-window refreshes",
+                       windowTracker.scene.windows.count, windowTracker.scans, windowTracker.averageScanMilliseconds,
+                       windowTracker.scanSpread.median, windowTracker.scanSpread.max, windowTracker.refreshes)
+            }
         }
     }
 
@@ -43,9 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func frame(_ dt: Double) {
         let cursor = selfTest?.syntheticCursor(dt: dt, screens: screens)
             ?? cursorTracker.sample(dt: dt, gecko: simulation.locomotion.position, screens: screens)
-        simulation.step(dt: dt, cursor: cursor)
+        let scene = settings.interactsWithWindows ? windowTracker.update(dt: dt, riding: simulation.surface) : nil
+        simulation.step(dt: dt, cursor: cursor, scene: scene)
         let pose = simulation.pose()
-        overlay.render(pose, screens: screens)
+        overlay.render(pose, screens: screens, occluders: simulation.occluders)
         let activity = simulation.activity
         clock.setActivity(activity)
         followGeckoWithClock(pose)

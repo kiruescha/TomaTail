@@ -2,7 +2,9 @@
 
 A small, playful gecko that lives on your macOS desktop. Native Swift (AppKit + Core Graphics), no third-party dependencies.
 
-**Status: Phase 3 (cursor interaction).** The gecko notices your mouse pointer: it freezes and looks when the pointer moves nearby (or moves again after a pause), creeps up to a comfortable watching distance, watches with its head and eyes tracking the pointer (with the odd head tilt), follows a pointer that wanders off (walking or running), darts away from a fast flick and then cautiously looks back, and pounces at a pointer that sits still close by: crouch, hip wiggle, tail-tip twitch, a quick lunge that stops just short. After a while it gets bored and goes back to its own life. Toggle with **Follow Cursor** in the menu.
+**Status: Phase 4 (window awareness).** Windows are layers on the wall the gecko lives on. It climbs onto a window by walking onto it and steps down off its edges. When you drag its window it rides along, holding on tight, and a fast shake can throw it off. If its window closes it drops onto whatever is behind. It likes to rest along window edges, sometimes sneaks behind a window and peeks out from the edge, and if you open a window on top of it, it sneaks back out (or hops on top if there's nowhere to go). Toggle with **Interact with Windows** in the menu. No permissions needed.
+
+Phase 3: the gecko notices your mouse pointer: it freezes and looks when the pointer moves nearby (or moves again after a pause), creeps up to a comfortable watching distance, watches with its head and eyes tracking the pointer (with the odd head tilt), follows a pointer that wanders off (walking or running), darts away from a fast flick and then cautiously looks back, and pounces at a pointer that sits still close by: crouch, hip wiggle, tail-tip twitch, a quick lunge that stops just short. After a while it gets bored and goes back to its own life. Toggle with **Follow Cursor** in the menu.
 
 Phase 2: the gecko lives on all your displays and never takes clicks away from other apps. It idles (breathing, blinking, tail sway), walks and runs with a procedural gait and body wave, looks around (head turns on its neck, eyes track with saccades), crawls one foot at a time, grips when it stops (toes splay, pads press), occasionally slips and slides down the screen before re-gripping and glancing around, gets curious about spots (quick head turns, wide eyes, big pupils), and after long rests naps with its tail curled, then wakes with a blink and a stretch.
 
@@ -17,7 +19,7 @@ swift run Gecko                  # run straight from the terminal
 scripts/make-app.sh && open build/Gecko.app   # proper menu bar app bundle
 swift run gecko-preview preview 12           # render PNG previews into ./preview
 swift run gecko-preview preview --states     # one close-up contact sheet per behaviour state,
-                                             # plus cursor-*.png scenarios with a scripted pointer
+                                             # plus cursor-*.png and window-*.png scenarios
 swift run -c release gecko-preview - --bench # cost of painting one frame
 build/Gecko.app/Contents/MacOS/Gecko --selftest 20 [--seed N]  # timing/CPU/window report, then quits
 build/Gecko.app/Contents/MacOS/Gecko --selftest 30 --synthetic-cursor  # same, with a scripted pointer
@@ -29,12 +31,12 @@ Quit from the gecko icon in the menu bar.
 
 | Module | What it does | Depends on |
 |---|---|---|
-| `GeckoCore` | Pure Swift, no AppKit. Species-agnostic pointer perception and interest (`Attention/CursorAttention`), vector math, body proportions (`BodyPlan`), follow-the-leader spine (`Spine`), inertial movement (`Locomotion`), procedural legs (`Gait`: trot or crawl, `LimbIK`), the behaviour state machine (`Behaviour/BehaviourMachine`), the whole creature (`GeckoSimulation`) and the vector drawing of the character (`GeckoPainter` on a `GeckoCanvas` protocol). Unit tested. | – |
+| `GeckoCore` | Pure Swift, no AppKit. Species-agnostic pointer perception and interest (`Attention/CursorAttention`), windows as layers and which one a pet is on (`Surfaces/DesktopScene`: `DesktopScene`, `SurfaceTracker`), vector math, body proportions (`BodyPlan`), follow-the-leader spine (`Spine`), inertial movement (`Locomotion`), procedural legs (`Gait`: trot or crawl, `LimbIK`), the behaviour state machine (`Behaviour/BehaviourMachine`), the whole creature (`GeckoSimulation`) and the vector drawing of the character (`GeckoPainter` on a `GeckoCanvas` protocol). Unit tested. | – |
 | `GeckoRender` | Core Graphics implementation of `GeckoCanvas`, PNG export. | GeckoCore |
-| `Gecko` (app) | Overlay windows, display link frame clock, display geometry, pointer sampling (`CursorTracker`), menu bar, settings, self-test. | both |
+| `Gecko` (app) | Overlay windows, display link frame clock, display geometry, pointer sampling (`CursorTracker`), window list polling (`WindowTracker`), menu bar, settings, self-test. | both |
 | `gecko-preview` | Renders frames offscreen to PNG for design review. | both |
 
-Data flow per frame: `FrameClock` (CADisplayLink) → `CursorTracker.sample` → `GeckoSimulation.step(dt, cursor:)` → `pose()` → `OverlayController.render` → `GeckoView.draw` → `GeckoPainter`.
+Data flow per frame: `FrameClock` (CADisplayLink) → `CursorTracker.sample` + `WindowTracker.update` → `GeckoSimulation.step(dt, cursor:, scene:)` → `pose()` + `occluders` → `OverlayController.render` → `GeckoView.draw` → `GeckoPainter`.
 
 ### Behaviour and animation
 
@@ -42,7 +44,6 @@ Data flow per frame: `FrameClock` (CADisplayLink) → `CursorTracker.sample` →
 
 Phase 2 tweaks in Phase 3: the curious head turns are about 1.7× wider (`0.55` rad in `GeckoSimulation.updateAnimation`, was 0.32) with a bigger bob, and the running body wave is drawn about 1.8× stronger (`drawnWave` 3.1 vs the steering `waveGain` 1.7). The extra wave starts at the hips and grows down the tail, so the leg roots swing exactly as before. Steering still uses the old gain, so running paths are unchanged.
 
-Window awareness (`CGWindowList` + `AXUIElement`, Phase 4) will slot in the same way as the cursor: perception in its own module, feeding new states into `BehaviourMachine`.
 
 ### Cursor interaction (Phase 3)
 
@@ -55,6 +56,21 @@ Window awareness (`CGWindowList` + `AXUIElement`, Phase 4) will slot in the same
 - **Settings:** "Follow Cursor" in the menu (`followCursor` in UserDefaults, default on).
 
 Tuning constants worth playing with: `CursorAttention.Tuning` (awareness radius 4.8, comfort distance 1.3–1.9, startle speed 14 / radius 2.4 / chance 0.85, pounce radius 2.6 and delay 2.2–4.2 s, attention span 22–45 s, cooldown 12–30 s), approach speed 0.55–0.8 L/s and follow speeds in `BehaviourMachine`, and the watch head-tilt angle 0.28–0.42 rad.
+
+### Window awareness (Phase 4)
+
+- **Model:** the desktop is a wall and windows are plates stacked on it, front to back. The gecko lives on one surface (the desktop or a window) and is drawn just above it. Windows in front of that surface hide it: the overlay paints the gecko, then erases the rectangles of those windows, so it really looks like it is behind them.
+- **Sensing (app, no permissions):** `WindowTracker` reads `CGWindowListCopyWindowInfo` (on-screen, layer 0 only: no Dock, menu bar, menus or our own overlays; tiny and invisible windows ignored). Positions, sizes and stacking order need no permission; only window titles would need Screen Recording, and we don't read them. Live move notifications would need Accessibility, so instead it polls: a full scan 4×/s while nothing changes, 30×/s for a second after a change, and while the gecko rides a window that is moving, that one window is re-read every frame. A scan takes about 0.2 ms (the very first one, about 60 ms).
+- **Surfaces (species-agnostic):** `GeckoCore/Surfaces/DesktopScene.swift`. `DesktopScene` answers layer questions (frontmost surface at a point, what is in front of a surface, is a point visible, nearest visible spot). `SurfaceTracker` keeps track of the pet's surface:
+  - walking into a window in front climbs onto it, unless the pet is sneaking;
+  - walking off the edge of its window steps down onto whatever is behind (it keeps being drawn at the higher layer while its tail is still on the window, so nothing pops);
+  - a window moved or opened over the pet covers it (it doesn't teleport on top);
+  - its window moving reports `carried(delta, speed)`, closing or minimising reports `dropped(onto:)`;
+  - a Space switch (most windows replaced at once) re-seats it quietly.
+- **Gecko behaviour:** `ride` (toes splayed, pads pressed, wide eyes, looking where it's going, then embarrassed glances; dragged faster than ~22 lengths/s a few times it may let go and slide off; a window dragged off screen it simply lets go of), `hide` (walk to just outside a window edge, sneak 0.9 lengths behind it, turn around, poke the head out, glance around, come out; ~15–20 s), drop when its window closes (short slide, grip, look around), rest along window edges (35% of walks end at an edge spot, then it turns to lie along the edge), and sneak out from under a window that covered it (after 2 s; hops on top after 4 s if there's no visible spot within 6 lengths). Sleeping through a gentle drag is allowed.
+- **Settings:** "Interact with Windows" in the menu (`windowAware`, default on). Off: the gecko is drawn over everything, as in Phase 3.
+
+Tuning constants worth playing with: the scan rates in `WindowTracker` (0.25 s idle, 1/30 s after a change); in `BehaviourMachine`: shake-off speed (22 lengths/s, three fast samples, 45% chance), edge-spot share (35%), hide timing; in `GeckoSimulation.checkCover`: 2 s before sneaking out, 4 s before hopping on top.
 
 ## How the overlay works (and why)
 
@@ -71,8 +87,8 @@ Tuning constants worth playing with: `CursorAttention.Tuning` (awareness radius 
 |---|---|---|
 | Overlay, click-through | none | Works out of the box. |
 | Cursor position (Phase 3) | none | Polled with `NSEvent.mouseLocation` each frame (no monitors). Only *keyboard* monitoring or *posting* events would need Accessibility / Input Monitoring. |
-| Window frames (Phase 4) | Screen Recording for titles only | `CGWindowListCopyWindowInfo` returns positions and sizes of on-screen windows without permission (names/titles need Screen Recording). This is the fallback. |
-| Live window move/resize events (Phase 4) | Accessibility | `AXObserver` notifications need the Accessibility permission (System Settings → Privacy & Security → Accessibility). The app must be signed consistently or macOS drops the grant after each rebuild. |
+| Window frames (Phase 4) | none | `CGWindowListCopyWindowInfo` returns positions, sizes and stacking order of on-screen windows without permission (only titles need Screen Recording; we don't read them). |
+| Live window move/resize events | Accessibility | Not used. `AXObserver` notifications would need the Accessibility permission (and a stable signature, or macOS drops the grant after each rebuild); polling the window list is enough. |
 | Full-screen apps, secure input, login window | – | The overlay can appear next to full-screen apps but not over the login window or screen saver. |
 
 ## Known limitations
@@ -81,3 +97,6 @@ Tuning constants worth playing with: `CursorAttention.Tuning` (awareness radius 
 - The window frame (WindowServer) and its content (Core Animation) are updated in the same run-loop pass; if any one-frame jitter shows up on a specific Mac, the fallback is per-display full-screen overlays.
 - The pointer is only seen on the gecko's own display. The gecko doesn't follow it across displays; it loses interest after 1.5 s.
 - With the pointer moving near an engaged gecko, CPU use rises from about 10–11% (Phase 2 wandering) to about 12–14% of one core, because head tracking runs at a steady 60 fps.
+- Window positions are polled, not pushed: occlusion can lag a window drag by up to one scan (33 ms) at its start. The window the gecko rides is tracked every frame.
+- Windows are treated as plain rectangles: rounded corners, window shadows and transparent windows aren't taken into account, and floating panels (other levels) are ignored.
+- The gecko's overlay sits above normal windows, so it can't truly go behind them; it is erased where they are instead. A window that is *not* in the window list (e.g. some system UI) won't hide it.

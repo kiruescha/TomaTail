@@ -91,6 +91,13 @@ public final class GeckoSimulation {
     public var followsCursor = true
     /// Latest pointer reading, passed in with `step`.
     public private(set) var cursor: CursorInput?
+    /// Which window (or the desktop) the gecko is on. Fed by the scene passed to `step`.
+    public private(set) var surfaces = SurfaceTracker()
+    public var surface: Surface { surfaces.surface }
+    /// Windows in front of the gecko's layer: the renderer erases the gecko where they are.
+    public var occluders: [Rect] { surfaces.occluders }
+    private var coveredTime = 0.0
+    private var carriedRecently = 0.0
 
     private var plan: BodyPlan
     private var rng: SeededRandom
@@ -167,6 +174,7 @@ public final class GeckoSimulation {
         gait.reset(feet: idealFeet())
         behaviour.forceRest(0.8, context: context(), rng: &rng)
         lastState = behaviour.state
+        surfaces.seat(on: surfaces.scene.frontmost(at: p))
     }
 
     /// Switches behaviour right away (preview tool, tests).
@@ -178,7 +186,7 @@ public final class GeckoSimulation {
     private func context() -> BehaviourMachine.Context {
         .init(position: locomotion.position, heading: locomotion.heading, speed: locomotion.speed, arrived: arrived,
               fallLanded: fallLanded, world: world, length: settings.length, speedMultiplier: settings.speedMultiplier,
-              cursor: followsCursor ? cursor : nil)
+              cursor: followsCursor ? cursor : nil, scene: surfaces.scene, surface: surfaces.surface)
     }
 
     // MARK: Simulation
@@ -202,13 +210,19 @@ public final class GeckoSimulation {
             && abs(locomotion.angularVelocity) < 0.05 && wiggle < 0.01 && behaviour.state != .fall
         // Tracking a moving pointer with the head looks choppy at 30 fps.
         if still, behaviour.attention.isEngaged, let c = cursor, c.stillTime < 0.4 { return .active }
+        if carriedRecently > 0 { return .active }  // riding a window that is being dragged
         return still ? .gentle : .active
     }
 
-    /// Advances the simulation. `cursor` is the pointer this frame (nil: unknown / not sensed).
-    public func step(dt rawDt: Double, cursor: CursorInput? = nil) {
+    /// Advances the simulation. `cursor` is the pointer this frame (nil: unknown
+    /// / not sensed); `scene` the windows on screen (nil: window interaction off).
+    public func step(dt rawDt: Double, cursor: CursorInput? = nil, scene: DesktopScene? = nil) {
         self.cursor = cursor
+        carriedRecently = max(0, carriedRecently - rawDt)
+        // Even when paused the gecko stays on its window if that moves.
+        if let scene { applyScene(scene, dt: rawDt) } else if surfaces.scene != .empty || surfaces.surface != .desktop { surfaces.reset() }
         guard !isPaused else { return }
+        defer { checkCover(min(rawDt, 0.1)) }
         var remaining = min(rawDt, 0.1)
         // Fixed-size sub-steps keep the springs stable at low frame rates.
         while remaining > 1e-6 {
@@ -221,6 +235,12 @@ public final class GeckoSimulation {
     private func substep(_ dt: Double) {
         time += dt
         let L = settings.length
+        let before = locomotion.position
+        defer {
+            _ = surfaces.moved(from: before, to: locomotion.position,
+                               body: [spine.points[4], spine.points[9], spine.points[14], spine.points[spine.count - 1]],
+                               sneaking: behaviour.isSneaking)
+        }
 
         if behaviour.state == .fall {
             updateFall(dt)
@@ -253,6 +273,60 @@ public final class GeckoSimulation {
                         attach: attachPoints(), reach: (BodyPlan.upperLimb + BodyPlan.lowerLimb) * L)
         }
         updateEyes(dt)
+    }
+
+    // MARK: Windows
+
+    private func applyScene(_ scene: DesktopScene, dt: Double) {
+        for event in surfaces.update(scene: scene, dt: dt, anchor: locomotion.position) {
+            switch event {
+            case .carried(let d, _) where !world.contains(locomotion.position + d, margin: 0.4 * settings.length):
+                // Its window is being dragged off the screen: it lets go and stays.
+                _ = surfaces.letGo(anchor: locomotion.position)
+            case .carried(let d, let speed):
+                carry(by: d)
+                carriedRecently = 0.3
+                if !isPaused, behaviour.carried(speed: speed, direction: d, context: context(), rng: &rng) {
+                    _ = surfaces.letGo(anchor: locomotion.position)  // shaken off
+                }
+            case .dropped where !isPaused:
+                behaviour.dropped(context: context(), rng: &rng)
+            default:
+                break
+            }
+        }
+        if behaviour.state != lastState { stateChanged() }
+    }
+
+    /// Moves the whole gecko with its window.
+    private func carry(by d: Vec2) {
+        locomotion.position += d
+        spine.translate(by: d)
+        gait.translate(by: d)
+        behaviour.shift(by: d)
+    }
+
+    /// A window was moved or opened over the gecko: after a moment it sneaks
+    /// out to the nearest spot it can be seen, or hops on top if there's none.
+    private func checkCover(_ dt: Double) {
+        let scene = surfaces.scene
+        guard !scene.windows.isEmpty else { coveredTime = 0; return }
+        let probe = [spine.points[1], spine.sample(at: 0.25).point, spine.sample(at: 0.42).point]
+        let hidden = scene.visibleFraction(probe, on: surfaces.drawSurface) < 0.34
+        coveredTime = hidden && !behaviour.toleratesCover ? coveredTime + dt : 0
+        guard coveredTime > 2 else { return }
+        let L = settings.length
+        if let p = scene.nearestVisiblePoint(to: locomotion.position, on: surfaces.surface, margin: 0.7 * L,
+                                             maxDistance: 6 * L, inside: world),
+           world.pathIsClear(from: locomotion.position, to: p, margin: 0.3 * L) {
+            behaviour.emerge(to: p, context: context(), rng: &rng)
+            if behaviour.state != lastState { stateChanged() }
+            coveredTime = 0
+        } else if coveredTime > 4 {
+            surfaces.seat(on: scene.frontmost(at: locomotion.position))
+            squash = 1  // hop up
+            coveredTime = 0
+        }
     }
 
     private func stateChanged() {

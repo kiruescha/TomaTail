@@ -1,0 +1,228 @@
+import Foundation
+
+/// One on-screen application window, in world coordinates (AppKit global, y up).
+public struct SceneWindow: Sendable, Equatable {
+    /// Window server id, stable while the window exists.
+    public var id: UInt32
+    public var frame: Rect
+    public init(id: UInt32, frame: Rect) { self.id = id; self.frame = frame }
+}
+
+/// What a pet can stand on: the desktop (the wall behind everything) or a window.
+public enum Surface: Hashable, Sendable {
+    case desktop
+    case window(UInt32)
+}
+
+/// The windows on screen, **front to back**. Species-agnostic: it only
+/// answers geometric questions about layers, edges and occlusion.
+///
+/// Model: the desktop is a wall and windows are plates stacked on it. A pet
+/// lives on one surface and is drawn just above it, so windows in front of
+/// that surface hide it (it can walk "behind" a window and peek out).
+public struct DesktopScene: Sendable, Equatable {
+    public var windows: [SceneWindow]
+    public init(windows: [SceneWindow] = []) { self.windows = windows }
+
+    public static let empty = DesktopScene()
+
+    public func index(of id: UInt32) -> Int? { windows.firstIndex { $0.id == id } }
+    public func window(_ id: UInt32) -> SceneWindow? { windows.first { $0.id == id } }
+    public func contains(_ s: Surface) -> Bool {
+        if case .window(let id) = s { return index(of: id) != nil }
+        return true
+    }
+
+    /// 0 = frontmost window; the desktop is behind every window.
+    public func depth(of s: Surface) -> Int {
+        switch s {
+        case .desktop: return windows.count
+        case .window(let id): return index(of: id) ?? windows.count
+        }
+    }
+
+    public func frame(of s: Surface) -> Rect? {
+        if case .window(let id) = s { return window(id)?.frame }
+        return nil
+    }
+
+    /// The frontmost surface at `p`, considering only layers behind `depth`
+    /// (pass nil for all of them).
+    public func frontmost(at p: Vec2, behind depth: Int? = nil) -> Surface {
+        let start = depth.map { $0 + 1 } ?? 0
+        guard start < windows.count else { return .desktop }
+        for w in windows[start...] where w.frame.contains(p) { return .window(w.id) }
+        return .desktop
+    }
+
+    /// Windows in front of `s` (what hides a pet standing on it).
+    public func occluders(of s: Surface) -> [Rect] {
+        windows.prefix(depth(of: s)).map(\.frame)
+    }
+
+    /// True when `p` on surface `s` can be seen (no window in front of `s` covers it).
+    public func isVisible(_ p: Vec2, on s: Surface) -> Bool {
+        !windows.prefix(depth(of: s)).contains { $0.frame.contains(p) }
+    }
+
+    /// Share of `points` on `s` that can be seen.
+    public func visibleFraction(_ points: [Vec2], on s: Surface) -> Double {
+        guard !points.isEmpty else { return 1 }
+        return Double(points.filter { isVisible($0, on: s) }.count) / Double(points.count)
+    }
+
+    /// A nearby spot on `s` that can be seen: just outside the edges of the
+    /// windows covering `p`, within `maxDistance`. Nil if there's none.
+    public func nearestVisiblePoint(to p: Vec2, on s: Surface, margin: Double, maxDistance: Double,
+                                    inside world: World) -> Vec2? {
+        let front = windows.prefix(depth(of: s)).filter { $0.frame.contains(p) }
+        var best: Vec2?, bestD = maxDistance
+        for w in front {
+            let f = w.frame
+            for c in [Vec2(f.minX - margin, p.y), Vec2(f.maxX + margin, p.y),
+                      Vec2(p.x, f.minY - margin), Vec2(p.x, f.maxY + margin)] {
+                let d = c.distance(to: p)
+                guard d < bestD, isVisible(c, on: s), world.contains(c, margin: margin * 0.5) else { continue }
+                if case .window(let id) = s, let own = window(id), !own.frame.insetBy(margin * 0.5).contains(c) { continue }
+                best = c; bestD = d
+            }
+        }
+        return best
+    }
+
+    /// Same window ids in the same order (only frames may have changed).
+    public func hasSameWindows(as o: DesktopScene) -> Bool {
+        windows.count == o.windows.count && zip(windows, o.windows).allSatisfy { $0.id == $1.id }
+    }
+}
+
+/// Tracks which surface a pet is on as the scene and the pet change.
+/// Species-agnostic: the pet reports an anchor point (where it stands, e.g.
+/// its head) and a few body points; the tracker reports what happened.
+///
+/// Rules:
+/// - Walking into a window in front of the current surface climbs onto it,
+///   unless `sneaking` (then the pet goes behind it).
+/// - Walking off the edge of the current window steps down onto whatever is
+///   behind at that point.
+/// - A window moved or opened over a pet covers it: it stays where it is.
+/// - When its window moves, the pet is carried along; when it disappears
+///   (closed, minimised) the pet drops onto the surface behind.
+/// - A Space switch (most windows replaced at once) re-seats the pet on the
+///   frontmost surface without drama.
+public struct SurfaceTracker: Sendable {
+    public enum Event: Sendable, Equatable {
+        /// The pet's window moved: move the pet by `delta`. `speed` in points per second.
+        case carried(delta: Vec2, speed: Double)
+        /// The pet's window disappeared; it is now on `onto`.
+        case dropped(onto: Surface)
+        case climbed(onto: Surface)
+        case steppedDown(onto: Surface)
+        /// Most windows changed at once (Space switch); re-seated on `onto`.
+        case reseated(onto: Surface)
+    }
+
+    public private(set) var surface: Surface = .desktop
+    /// The surface the pet was on just before stepping down, kept while the
+    /// body still overlaps it so the part still on it isn't hidden in a snap.
+    public private(set) var straddling: Surface?
+    public private(set) var scene = DesktopScene.empty
+    private var sinceFrameChange = 0.0
+    private var hasScene = false
+
+    public init() {}
+
+    /// Layer the pet is drawn at: just above the frontmost surface its body touches.
+    public var drawSurface: Surface {
+        guard let s = straddling, scene.depth(of: s) < scene.depth(of: surface) else { return surface }
+        return s
+    }
+
+    /// Windows in front of the pet's drawing layer.
+    public var occluders: [Rect] { scene.occluders(of: drawSurface) }
+
+    /// Feeds a new window list. `dt` is the time since the previous call.
+    public mutating func update(scene new: DesktopScene, dt: Double, anchor: Vec2) -> [Event] {
+        sinceFrameChange += dt
+        let old = scene
+        let first = !hasScene
+        hasScene = true
+        guard new != old || first else { return [] }
+        scene = new
+        var events: [Event] = []
+        if let s = straddling, !new.contains(s) { straddling = nil }
+
+        // Space switch, or the first scene: re-seat without a fall.
+        let oldIDs = Set(old.windows.map(\.id)), newIDs = Set(new.windows.map(\.id))
+        let kept = oldIDs.intersection(newIDs).count
+        if first || (oldIDs.count >= 2 && Double(kept) < 0.5 * Double(oldIDs.count)) {
+            surface = new.frontmost(at: anchor)
+            straddling = nil
+            sinceFrameChange = 0
+            if !first { events.append(.reseated(onto: surface)) }
+            return events
+        }
+
+        guard case .window(let id) = surface else { return events }
+        if let before = old.window(id), let now = new.window(id) {
+            let delta = now.frame.origin - before.frame.origin
+            if delta.lengthSquared > 1e-6 {
+                let speed = delta.length / GMath.clamp(sinceFrameChange, 1.0 / 120, 0.1)
+                sinceFrameChange = 0
+                events.append(.carried(delta: delta, speed: speed))
+            }
+        } else {
+            // Gone: drop onto what was behind it at that point.
+            let oldDepth = old.index(of: id) ?? 0
+            let behind = old.windows.dropFirst(oldDepth + 1).first { $0.frame.contains(anchor) && new.index(of: $0.id) != nil }
+            surface = behind.map { .window($0.id) } ?? .desktop
+            straddling = nil
+            events.append(.dropped(onto: surface))
+        }
+        return events
+    }
+
+    /// Call after the pet moved itself from `previous` to `anchor`.
+    /// `body` are a few points along the body (for straddling).
+    public mutating func moved(from previous: Vec2, to anchor: Vec2, body: [Vec2], sneaking: Bool) -> Event? {
+        if let s = straddling, let f = scene.frame(of: s), !body.contains(where: { f.contains($0) }) {
+            straddling = nil
+        }
+        let depth = scene.depth(of: surface)
+        // Off the edge of the current window: step down.
+        if let f = scene.frame(of: surface), !f.contains(anchor) {
+            let was = surface
+            surface = scene.frontmost(at: anchor, behind: depth)
+            straddling = was
+            return .steppedDown(onto: surface)
+        }
+        // Into a window in front: climb on, unless it was already over us
+        // (it moved over the pet) or the pet is sneaking behind it.
+        let front = scene.frontmost(at: anchor)
+        if !sneaking, front != surface, scene.depth(of: front) < depth,
+           let f = scene.frame(of: front), !f.contains(previous) {
+            surface = front
+            return .climbed(onto: front)
+        }
+        return nil
+    }
+
+    /// Window sensing switched off: forget the scene (the next one seats the pet afresh).
+    public mutating func reset() {
+        self = SurfaceTracker()
+    }
+
+    /// Puts the pet on `s` directly (escaping from under a window, tests).
+    public mutating func seat(on s: Surface) {
+        surface = scene.contains(s) ? s : .desktop
+        straddling = nil
+    }
+
+    /// Lets go of the current window (shaken off): on to the surface behind.
+    public mutating func letGo(anchor: Vec2) -> Surface {
+        let was = surface
+        surface = scene.frontmost(at: anchor, behind: scene.depth(of: surface))
+        straddling = was
+        return surface
+    }
+}

@@ -40,9 +40,18 @@ public enum BehaviourState: String, CaseIterable, Sendable {
     /// The pointer sat still close by: crouch, wiggle, lunge, stop just short.
     case pounce
 
+    // Window states (Phase 4).
+
+    /// Its window is being moved: holds on tight, looks where it's going.
+    case ride
+    /// Sneaks behind a window, waits, then peeks out from the edge.
+    case hide
+
     /// States that only make sense while paying attention to the pointer.
     public static let cursorDriven: Set<BehaviourState> = [.notice, .approach, .watch, .follow, .startle, .pounce]
     public var isCursorDriven: Bool { Self.cursorDriven.contains(self) }
+    /// States that need windows on screen.
+    public static let windowDriven: Set<BehaviourState> = [.ride, .hide]
 }
 
 /// Pose targets for one state. All values are damped by the simulation.
@@ -89,12 +98,17 @@ public struct BehaviourMachine: Sendable {
         public var speedMultiplier: Double
         /// The mouse pointer, or nil when cursor interaction is off.
         public var cursor: CursorInput?
+        /// Windows on screen (empty when window interaction is off) and the surface the gecko is on.
+        public var scene: DesktopScene = .empty
+        public var surface: Surface = .desktop
 
         public init(position: Vec2, heading: Double, speed: Double, arrived: Bool, fallLanded: Bool,
-                    world: World, length: Double, speedMultiplier: Double, cursor: CursorInput? = nil) {
+                    world: World, length: Double, speedMultiplier: Double, cursor: CursorInput? = nil,
+                    scene: DesktopScene = .empty, surface: Surface = .desktop) {
             self.position = position; self.heading = heading; self.speed = speed; self.arrived = arrived
             self.fallLanded = fallLanded; self.world = world; self.length = length; self.speedMultiplier = speedMultiplier
             self.cursor = cursor
+            self.scene = scene; self.surface = surface
         }
     }
 
@@ -132,6 +146,9 @@ public struct BehaviourMachine: Sendable {
     public private(set) var squashPulses = 0
     /// Interest in the mouse pointer (species-agnostic perception and motivation).
     public private(set) var attention = CursorAttention()
+    /// Going behind windows on purpose (hiding, sneaking out from under one)
+    /// instead of climbing onto them.
+    public private(set) var isSneaking = false
     /// True while the curious gecko is approaching its spot (it moves then).
     public var isMoving: Bool { target != nil }
 
@@ -157,6 +174,21 @@ public struct BehaviourMachine: Sendable {
     private var tiltTimer = 0.0
     private var turningToCursor = false
     private var followRunning = false
+    private var pendingFace: Double?
+    private var rideQuiet = 0.0
+    private var rideDirection = Vec2(1, 0)
+    private var shakes = 0
+    private var shookOff = false
+    private var hidePlan: HidePlan?
+
+    /// Where to sneak behind a window and peek out (world points).
+    private struct HidePlan: Sendable {
+        var window: UInt32
+        var frame: Rect
+        /// On the window edge; `inward` points under the window.
+        var edge: Vec2
+        var inward: Vec2
+    }
 
     public init() {}
 
@@ -278,6 +310,21 @@ public struct BehaviourMachine: Sendable {
                 enter(.watch, c, &rng)
             }
 
+        case .ride:
+            rideQuiet += dt
+            lookTarget = c.position + rideDirection * (2 * c.length)
+            if rideQuiet > 0.6 {
+                if attention.isEngaged {
+                    enter(.notice, c, &rng)
+                } else {
+                    embarrassed = true  // quick glances: did anyone see that?
+                    enter(.look, c, &rng)
+                }
+            }
+
+        case .hide:
+            updateHide(dt, c, &rng)
+
         case .startle:
             updateStartle(c, &rng)
 
@@ -330,7 +377,7 @@ public struct BehaviourMachine: Sendable {
     }
 
     /// Normal behaviour the pointer may interrupt.
-    private static let interruptible: Set<BehaviourState> = [.idle, .walk, .run, .look, .climb, .curious]
+    private static let interruptible: Set<BehaviourState> = [.idle, .walk, .run, .look, .climb, .curious, .hide]
 
     /// Back to Phase 2 wandering: a short rest, sometimes glancing away first.
     private mutating func leaveCursor(_ c: Context, _ rng: inout SeededRandom) {
@@ -518,6 +565,193 @@ public struct BehaviourMachine: Sendable {
         }
     }
 
+    // MARK: Windows
+
+    /// The window under the gecko moved by `speed` (points/s) in `direction`.
+    /// Returns true when it lets go (shaken off a fast-moving window).
+    public mutating func carried(speed: Double, direction: Vec2, context c: Context, rng: inout SeededRandom) -> Bool {
+        let s = speed / c.length
+        guard s > 1.5, state != .fall else { return false }
+        if state == .sleep && s < 8 { return false }  // sleeps through a gentle drag
+        if state != .ride {
+            enter(.ride, c, &rng)
+        }
+        rideQuiet = 0
+        rideDirection = direction.normalized(or: rideDirection)
+        if s > 22 {
+            shakes += 1
+            if shakes >= 3 && !shookOff {
+                shookOff = true
+                if rng.chance(0.45) {
+                    fallDistance = rng.range(0.4, 0.9) * c.length
+                    enterFall(c, &rng)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// The window under the gecko disappeared: a short drop onto what's behind.
+    public mutating func dropped(context c: Context, rng: inout SeededRandom) {
+        guard state != .fall else { return }
+        fallDistance = rng.range(0.25, 0.55) * c.length
+        enterFall(c, &rng)
+    }
+
+    /// Covered by a window it didn't choose to go under: sneak out to `point`.
+    public mutating func emerge(to point: Vec2, context c: Context, rng: inout SeededRandom) {
+        enter(.walk, c, &rng)
+        target = point
+        cruiseSpeed = rng.range(1.2, 1.6) * c.length * c.speedMultiplier
+        isSneaking = true
+    }
+
+    /// States in which being covered by a window is fine (or can't be helped).
+    public var toleratesCover: Bool { [.hide, .fall, .ride, .sleep, .waking, .startle, .pounce].contains(state) || isSneaking }
+
+    /// Moves every remembered point with the gecko's window.
+    public mutating func shift(by d: Vec2) {
+        target = target.map { $0 + d }
+        lookTarget = lookTarget.map { $0 + d }
+        curiousSpot += d
+        lookPoints = lookPoints.map { ($0.point + d, $0.dwell) }
+    }
+
+    private mutating func enterFall(_ c: Context, _ rng: inout SeededRandom) {
+        let keep = fallDistance
+        enter(.fall, c, &rng)
+        fallDistance = min(keep, max(0.2 * c.length, fallRoom(c) - 0.3 * c.length))
+    }
+
+    /// Finds a window in front of the gecko's surface with an edge it can sneak behind.
+    private func findHidePlan(_ c: Context, _ rng: inout SeededRandom) -> HidePlan? {
+        let L = c.length
+        let scene = c.scene
+        let depth = scene.depth(of: c.surface)
+        var plans: [HidePlan] = []
+        for w in scene.windows.prefix(depth) {
+            let f = w.frame
+            guard f.width > 2.6 * L, f.height > 2.2 * L else { continue }
+            // Closest point on each edge (away from the corners), with the inward normal.
+            let x = GMath.clamp(c.position.x, f.minX + 0.8 * L, f.maxX - 0.8 * L)
+            let y = GMath.clamp(c.position.y, f.minY + 0.8 * L, f.maxY - 0.8 * L)
+            let edges = [(Vec2(f.minX, y), Vec2(1, 0)), (Vec2(f.maxX, y), Vec2(-1, 0)),
+                         (Vec2(x, f.minY), Vec2(0, 1)), (Vec2(x, f.maxY), Vec2(0, -1))]
+            for (edge, inward) in edges {
+                let outside = edge - inward * (1.2 * L)
+                let inside = edge + inward * (0.9 * L)
+                let d = outside.distance(to: c.position)
+                guard d > 0.3 * L, d < 6 * L,
+                      c.world.contains(outside, margin: 0.6 * L), c.world.contains(inside, margin: 0.5 * L),
+                      scene.frontmost(at: outside) == c.surface,
+                      scene.frontmost(at: inside, behind: scene.depth(of: .window(w.id))) == c.surface,
+                      scene.isVisible(edge - inward * (0.3 * L), on: c.surface) else { continue }
+                plans.append(HidePlan(window: w.id, frame: f, edge: edge, inward: inward))
+            }
+        }
+        return plans.randomElement(using: &rng)
+    }
+
+    private mutating func updateHide(_ dt: Double, _ c: Context, _ rng: inout SeededRandom) {
+        let L = c.length, m = c.speedMultiplier
+        // The window moved or went away: the plan is off.
+        guard let plan = hidePlan, c.scene.window(plan.window)?.frame == plan.frame else {
+            enter(.idle, c, &rng, rest: rng.range(0.5, 1.5))
+            return
+        }
+        func next(_ phase: Int) { cursorPhase = phase; phaseTime = 0 }
+        // Close enough counts: the last few points of a slow creep take ages.
+        let arrived = c.arrived || target.map { $0.distance(to: c.position) < 0.1 * L } ?? false
+        switch cursorPhase {
+        case 0:  // walk to just outside the edge
+            lookTarget = plan.edge + plan.inward * L
+            if arrived || stateTime > 15 {
+                next(1)
+                isSneaking = true
+                target = plan.edge + plan.inward * (0.9 * L)
+                cruiseSpeed = 0.75 * L * m
+                maxTurnRate = 2.5
+                expression.legExtend = 0.9; expression.headScale = 0.98
+            }
+        case 1:  // creep in behind it
+            lookTarget = target
+            if arrived || phaseTime > 6 {
+                next(2)
+                target = nil
+                duration = rng.range(1.5, 3.5)
+            }
+        case 2:  // hidden; turn around to face the edge
+            face = phaseTime > 0.4 ? (-plan.inward).angle : nil
+            maxTurnRate = 4
+            if phaseTime >= duration {
+                next(3)
+                face = nil
+                target = plan.edge - plan.inward * (0.14 * L)  // just the head out
+                cruiseSpeed = 0.35 * L * m
+                var e = expression
+                e.eyeWide = 1.12; e.pupil = 1.35; e.headScale = 1.02; e.maxHeadYaw = 0.65; e.legExtend = 0.92
+                expression = e
+            }
+        case 3:  // poke the head out
+            lookTarget = plan.edge - plan.inward * (2 * L)
+            if arrived || phaseTime > 5 {
+                next(4)
+                target = nil
+                duration = rng.range(1.6, 3.2)
+                glanceTimer = 0
+            }
+        case 4:  // peek around
+            glanceTimer -= dt
+            if glanceTimer <= 0 {
+                glanceTimer = rng.range(0.45, 0.9)
+                let side = plan.inward.perpendicular * (rng.sign() * rng.range(1.0, 2.2) * L)
+                lookTarget = plan.edge - plan.inward * (rng.range(1, 2.5) * L) + side
+            }
+            if phaseTime >= duration {
+                next(5)
+                target = plan.edge - plan.inward * (1.1 * L)
+                cruiseSpeed = rng.range(0.8, 1.2) * L * m
+                expression = Expression()
+            }
+        default:  // come out
+            lookTarget = target
+            if arrived || phaseTime > 6 { enter(.idle, c, &rng) }
+        }
+    }
+
+    /// A spot along a window edge (geckos like edges), with the heading that
+    /// lies along that edge. Nil when there's no suitable window.
+    private func edgeSpot(_ c: Context, _ rng: inout SeededRandom, distance: (Double, Double)) -> (Vec2, Double)? {
+        let L = c.length
+        let scene = c.scene
+        guard !scene.windows.isEmpty else { return nil }
+        for _ in 0..<10 {
+            guard let w = scene.windows.randomElement(using: &rng) else { return nil }
+            let f = w.frame
+            guard f.width > 1.6 * L, f.height > 1.6 * L else { continue }
+            let side = Int(rng.range(0, 4))
+            let t = rng.range(0.2, 0.8)
+            let (edge, inward, along): (Vec2, Vec2, Vec2) = switch side {
+            case 0: (Vec2(f.minX + t * f.width, f.maxY), Vec2(0, -1), Vec2(1, 0))
+            case 1: (Vec2(f.minX + t * f.width, f.minY), Vec2(0, 1), Vec2(1, 0))
+            case 2: (Vec2(f.minX, f.minY + t * f.height), Vec2(1, 0), Vec2(0, 1))
+            default: (Vec2(f.maxX, f.minY + t * f.height), Vec2(-1, 0), Vec2(0, 1))
+            }
+            // On the window just inside the edge, or on whatever is behind just outside it.
+            let onWindow = rng.chance(0.65)
+            let p = onWindow ? edge + inward * (0.32 * L) : edge - inward * (0.42 * L)
+            let d = p.distance(to: c.position)
+            guard d > distance.0 * L, d < distance.1 * L * 1.5, c.world.contains(p, margin: 0.6 * L) else { continue }
+            if onWindow { guard scene.frontmost(at: p) == .window(w.id) else { continue } }
+            else { guard scene.frontmost(at: p, behind: scene.depth(of: .window(w.id))) == scene.frontmost(at: p) else { continue } }
+            // Lie along the edge, keeping roughly the current direction.
+            let heading = along.dot(Vec2.fromAngle(c.heading)) >= 0 ? along.angle : (-along).angle
+            return (p, heading)
+        }
+        return nil
+    }
+
     // MARK: Choosing
 
     private mutating func chooseNext(_ c: Context, _ rng: inout SeededRandom) {
@@ -525,6 +759,10 @@ public struct BehaviourMachine: Sendable {
         if fallRoom(c) >= 0.8 * c.length { options.append((.fall, 5)) }
         // Long rests often turn into a nap.
         if lastRestWasLong { options.append((.sleep, 45)) }
+        if !c.scene.windows.isEmpty, (cooldown[.hide] ?? 0) <= 0 {
+            hidePlan = findHidePlan(c, &rng)
+            if hidePlan != nil { options.append((.hide, 9)) }
+        }
         options = options.filter { (cooldown[$0.0] ?? 0) <= 0 }
         let total = options.reduce(0) { $0 + $1.1 }
         var pick = rng.range(0, total)
@@ -568,6 +806,8 @@ public struct BehaviourMachine: Sendable {
         cursorPhase = 0
         turningToCursor = false
         followRunning = false
+        isSneaking = false
+        if s != .ride { shakes = 0; shookOff = false }
         var e = Expression()
         let L = c.length, m = c.speedMultiplier
 
@@ -578,11 +818,21 @@ public struct BehaviourMachine: Sendable {
             duration = r / max(0.3, m)
             glanceTimer = rng.range(0.3, 1.0)
             if previous == .waking { lastRestWasLong = false }
+            // Arrived at an edge spot: settle along the edge.
+            if let f = pendingFace { face = f; maxTurnRate = 3 }
+            pendingFace = nil
 
         case .walk, .run:
             let dash = s == .run
             cruiseSpeed = (dash ? rng.range(3.6, 5.0) : rng.range(1.0, 1.7)) * L * m
-            target = destination(c, &rng, distance: dash ? (2.5, 6) : (1, 4))
+            pendingFace = nil
+            if !dash, rng.chance(0.35), let (spot, along) = edgeSpot(c, &rng, distance: (1, 4)),
+               c.world.pathIsClear(from: c.position, to: spot, margin: 0.3 * L) {
+                target = spot
+                pendingFace = along
+            } else {
+                target = destination(c, &rng, distance: dash ? (2.5, 6) : (1, 4))
+            }
             if dash {
                 waveGain = 1.7
                 drawnWaveOverride = 3.1  // a stronger drawn S-wave (rear body and tail); steering keeps the old gain
@@ -699,6 +949,21 @@ public struct BehaviourMachine: Sendable {
             e.eyeWide = 1.25; e.pupil = 0.6; e.maxHeadYaw = 0.2; e.tailSwing = 0.2; e.toeSpread = 0.4; e.padScale = 1
             e.breathPeriod = 1.0; e.breathDepth = 0.05
             if target == nil { duration = 0 }
+
+        case .ride:
+            rideQuiet = 0
+            e.toeSpread = 1; e.padScale = 1.4; e.eyeWide = 1.15; e.pupil = 1.2; e.legExtend = 0.95
+            e.maxHeadYaw = 0.5; e.breathPeriod = 1.6; e.tailSwing = 0.03
+
+        case .hide:
+            if hidePlan == nil { hidePlan = findHidePlan(c, &rng) }
+            cursorPhase = 0
+            cooldown[.hide] = 40
+            if let plan = hidePlan {
+                target = plan.edge - plan.inward * (1.2 * L)
+                cruiseSpeed = rng.range(1.0, 1.3) * L * m
+                e.toeSpread = 0.45; e.padScale = 1; e.tailSwing = 0.05; e.maxHeadYaw = 0.35
+            }
 
         case .pounce:
             attention.didPounce(rng: &rng)

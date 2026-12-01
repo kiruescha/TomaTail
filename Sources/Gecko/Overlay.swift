@@ -40,6 +40,9 @@ final class OverlayWindow: NSWindow {
 /// Draws the gecko with Core Graphics. Layer-backed and redrawn only when told.
 final class GeckoView: NSView {
     var pose: GeckoPose?
+    /// Windows in front of the gecko (world rects): erased after painting, so
+    /// the gecko looks like it is behind them.
+    var occluders: [Rect] = []
     /// World position of this view's bottom-left corner.
     var worldOrigin = Vec2.zero
     var painter = GeckoPainter()
@@ -65,6 +68,10 @@ final class GeckoView: NSView {
         ctx.clear(bounds)
         ctx.translateBy(x: -worldOrigin.x, y: -worldOrigin.y)
         painter.paint(pose, on: CGCanvas(context: ctx))
+        if !occluders.isEmpty {
+            ctx.setBlendMode(.clear)
+            for r in occluders { ctx.fill(r.cg) }
+        }
     }
 }
 
@@ -97,9 +104,10 @@ final class OverlayController {
         }
     }
 
-    func render(_ pose: GeckoPose, screens: [DesktopScreen]) {
+    func render(_ pose: GeckoPose, screens: [DesktopScreen], occluders: [Rect] = []) {
         guard isVisible else { return }
         let box = pose.bounds
+        let covering = occluders.filter { $0.intersection(box) != nil }
         for screen in screens {
             guard let part = box.intersection(screen.frame) else {
                 windows[screen.id]?.orderOut(nil)
@@ -108,6 +116,7 @@ final class OverlayController {
             let window = windows[screen.id] ?? makeWindow(for: screen.id)
             let frame = Self.windowFrame(current: window.frame, needed: part.cg.integral, screen: screen.frame.cg)
             window.geckoView.pose = pose
+            window.geckoView.occluders = covering
             window.geckoView.worldOrigin = Vec2(frame.origin)
             if window.frame != frame { window.setFrame(frame, display: false) }
             window.geckoView.needsDisplay = true
