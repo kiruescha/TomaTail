@@ -133,17 +133,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The gecko's overlay belongs to one Space, so during a swipe it slides
     /// away with the old desktop. Once the new desktop shows, the gecko walks
-    /// in from the side it came from: from the right after a swipe to the
-    /// next desktop, from the left after one to the previous desktop.
-    private func spaceChanged() {
+    /// in from the side of the desktop it left (`DesktopSwitch.entersFromRight`).
+    private func spaceChanged(retry: Int = 0) {
         windowTracker.nudge()
         guard let screen = DesktopGeometry.screen(containing: simulation.locomotion.position, in: screens) else { return }
-        let direction = spaceDirection.update(display: screen.id)
+        let (direction, detail) = spaceDirection.update(display: screen.id)
+        // The Space list can lag the notification a little: look again shortly.
+        if direction == 0, retry < 3 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                MainActor.assumeIsolated { self?.spaceChanged(retry: retry + 1) }
+            }
+            return
+        }
         let leftBehind = overlay.isLeftBehind(on: screen.id)
-        NSLog("Gecko: Space changed, direction %d, overlay left behind: %@", direction, String(describing: leftBehind))
+        let fromRight = DesktopSwitch.entersFromRight(direction: direction)
+        DebugLog.write("Space changed: \(detail), direction \(direction), overlay left behind \(String(describing: leftBehind)), "
+                       + "enters from the \(fromRight ? "right" : "left")")
         guard settings.isVisible, leftBehind == true else { return }
         overlay.abandonSpace()
-        simulation.walkIn(to: screen.walkable, fromRight: direction >= 0)
+        simulation.walkIn(to: screen.walkable, fromRight: fromRight)
         currentScreenID = nil
         frame(0)
     }
@@ -155,5 +163,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         simulation.setWorld(world())
         currentScreenID = nil
         if settings.isVisible { frame(0) }
+    }
+}
+
+/// A few lines of diagnostics in ~/Library/Logs/Gecko.log (Space switches).
+enum DebugLog {
+    static func write(_ line: String) {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Gecko.log")
+        let text = ISO8601DateFormatter().string(from: Date()) + " " + line + "\n"
+        guard let data = text.data(using: .utf8) else { return }
+        if let h = try? FileHandle(forWritingTo: url) {
+            h.seekToEndOfFile(); h.write(data); try? h.close()
+        } else {
+            try? data.write(to: url)
+        }
     }
 }

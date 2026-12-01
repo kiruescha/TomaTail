@@ -24,14 +24,19 @@ final class SpaceDirection {
     }
 
     /// Call on every Space change. +1: the display now shows a Space further
-    /// right (a swipe to the next desktop), -1: further left, 0: unknown.
-    func update(display: CGDirectDisplayID) -> Int {
+    /// right (a swipe to the next desktop), -1: further left, 0: unknown
+    /// (also when the Space hasn't changed yet; call again a little later).
+    /// `detail` describes what was read, for the log.
+    func update(display: CGDirectDisplayID) -> (direction: Int, detail: String) {
         let now = read()
-        defer { current = now.mapValues(\.current) }
         let key = now.count == 1 ? now.keys.first : Self.uuid(display).flatMap { now[$0] != nil ? $0 : nil }
-        guard let key, let entry = now[key], let before = current[key],
-              let i = entry.order.firstIndex(of: before), let j = entry.order.firstIndex(of: entry.current), i != j else { return 0 }
-        return j > i ? 1 : -1
+        guard let key, let entry = now[key], let before = current[key] else { return (0, "no Space info") }
+        let detail = "Space \(before) → \(entry.current), order \(entry.order)"
+        guard let i = entry.order.firstIndex(of: before), let j = entry.order.firstIndex(of: entry.current), i != j else {
+            return (0, detail)
+        }
+        current = now.mapValues(\.current)
+        return (j > i ? 1 : -1, detail)
     }
 
     private func read() -> [String: (current: Int, order: [Int])] {

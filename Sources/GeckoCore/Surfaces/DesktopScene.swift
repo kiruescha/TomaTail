@@ -294,3 +294,13 @@ extension Rect {
         o.minX >= minX && o.maxX <= maxX && o.minY >= minY && o.maxY <= maxY
     }
 }
+
+/// Switching desktops (Spaces).
+public enum DesktopSwitch {
+    /// Which edge a pet walks in from after a desktop switch: the side of the
+    /// desktop it just left. A swipe to the next desktop (`direction` +1)
+    /// slides the old one out to the left, so it comes in from the left; to
+    /// the previous one (-1) from the right. Unknown (0): from the left, as
+    /// "next desktop" is the more common swipe.
+    public static func entersFromRight(direction: Int) -> Bool { direction < 0 }
+}

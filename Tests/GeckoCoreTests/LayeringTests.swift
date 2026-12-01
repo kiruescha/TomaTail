@@ -58,6 +58,12 @@ final class LayeringTests: XCTestCase {
         XCTAssertEqual(Array(states.prefix(2)), [.sleep, .waking])
     }
 
+    func testEntersFromTheSideOfTheDesktopItLeft() {
+        XCTAssertFalse(DesktopSwitch.entersFromRight(direction: 1))  // next desktop: old one left to the left
+        XCTAssertTrue(DesktopSwitch.entersFromRight(direction: -1))  // previous desktop
+        XCTAssertFalse(DesktopSwitch.entersFromRight(direction: 0))
+    }
+
     func testWalksInFromTheEdgeOfANewDesktop() {
         let world = World(areas: [display])
         for fromRight in [true, false] {
