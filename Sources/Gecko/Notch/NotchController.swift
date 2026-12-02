@@ -1,0 +1,231 @@
+import AppKit
+import SwiftUI
+import GeckoCore
+import GeckoRender
+
+/// The window that holds the notch. Same recipe as boring.notch, NotchDrop
+/// and DynamicNotchKit: a borderless, non-activating panel above the menu
+/// bar (`.mainMenu + 3`, below system alerts and the screen saver), on every
+/// Space and next to full-screen apps, that never takes focus from your app.
+final class NotchPanel: NSPanel {
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isFloatingPanel = true
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        isMovable = false
+        level = .mainMenu + 3
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        isExcludedFromWindowsMenu = true
+        animationBehavior = .none
+        ignoresMouseEvents = true
+        appearance = NSAppearance(named: .darkAqua)
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Runs the notch: where it is, when the pointer means it (hover intent),
+/// and the panel window.
+///
+/// Hover intent, so it never gets in the way:
+/// - The pointer arriving on the notch makes it peek at once (with a light
+///   trackpad tick); it opens after resting there `openDelay`, or on a click.
+/// - Nothing happens while a mouse button is held (moving a window, selecting
+///   text) or when the pointer just flies past the top of the screen.
+/// - Open, it stays open while the pointer is over it and closes
+///   `closeDelay` after it leaves, or at once on a click elsewhere.
+/// - The window ignores the mouse except while the pointer is inside the
+///   open panel, so the menu bar beside the notch keeps working.
+///
+/// The pointer is read from global mouse-move events (no permission needed,
+/// nothing runs while the mouse is still), the way NotchDrop does it.
+@MainActor
+final class NotchController {
+    let model: NotchModel
+    private let panel = NotchPanel()
+    private var monitors: [Any] = []
+    private var openTimer: DispatchWorkItem?
+    private var closeTimer: DispatchWorkItem?
+    private var lastPoint: Vec2?
+    private var lastTime: TimeInterval = 0
+    private var speed = 0.0
+
+    static let openDelay = 0.25
+    static let closeDelay = 0.35
+    /// Faster than this (points per second) is a pointer passing by.
+    static let flyBySpeed = 2600.0
+    /// Room around the open panel for the spring's overshoot and the shadow.
+    static let margin: CGFloat = 40
+
+    /// Called whenever the phase changes (the app may react: pets, demo).
+    var onPhaseChange: ((NotchPhase) -> Void)?
+    /// `--notch-demo`: a scripted pointer instead of the real one.
+    var pointerOverride: Vec2? { didSet { if let p = pointerOverride { pointerMoved(to: p, buttonDown: false) } } }
+
+    init() {
+        model = NotchModel(layout: NotchController.currentLayout()
+            ?? NotchLayout(screen: Rect(x: 0, y: 0, width: 1440, height: 900),
+                           notch: Rect(x: 625, y: 876, width: 190, height: 24), isHardware: false, menuBarHeight: 24))
+        let host = NSHostingView(rootView: NotchView(model: model))
+        host.sizingOptions = []
+        panel.contentView = host
+    }
+
+    // MARK: Setup
+
+    static func currentLayout() -> NotchLayout? {
+        let layouts = NSScreen.screens.map { s in
+            NotchLayout.make(frame: Rect(s.frame), visible: Rect(s.visibleFrame), safeTop: Double(s.safeAreaInsets.top),
+                             leftAux: s.auxiliaryTopLeftArea.map { Rect($0) }, rightAux: s.auxiliaryTopRightArea.map { Rect($0) })
+        }
+        return NotchPlacement.choose(layouts)
+    }
+
+    func start() {
+        relayout()
+        panel.orderFrontRegardless()
+        guard monitors.isEmpty else { return }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.pointerMoved() }
+        }) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] e in
+            MainActor.assumeIsolated { self?.pointerMoved() }
+            return e
+        }) { monitors.append(m) }
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.clicked() }
+        }) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] e in
+            MainActor.assumeIsolated { self?.clicked() }
+            return e
+        }) { monitors.append(m) }
+    }
+
+    func stop() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        set(.rest)
+        panel.orderOut(nil)
+    }
+
+    /// Displays changed: find the notch again and move the window there.
+    func relayout() {
+        if let l = Self.currentLayout() { model.layout = l }
+        let open = NotchModel.openSize
+        let w = open.width + 2 * Self.margin, h = open.height + Self.margin
+        let l = model.layout
+        let frame = NSRect(x: l.notch.center.x - Double(w) / 2, y: l.screen.maxY - Double(h), width: Double(w), height: Double(h))
+        panel.setFrame(frame, display: true)
+    }
+
+    // MARK: Pointer
+
+    private func pointerMoved() {
+        guard pointerOverride == nil else { return }
+        pointerMoved(to: Vec2(NSEvent.mouseLocation), buttonDown: NSEvent.pressedMouseButtons != 0)
+    }
+
+    private func pointerMoved(to p: Vec2, buttonDown: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastPoint, now > lastTime {
+            let instant = p.distance(to: last) / max(now - lastTime, 1.0 / 240)
+            speed = now - lastTime > 0.15 ? instant : 0.5 * speed + 0.5 * instant
+        }
+        lastPoint = p
+        lastTime = now
+        let hot = model.layout.hotZone.contains(p)
+
+        switch model.phase {
+        case .rest:
+            guard hot, !buttonDown, speed < Self.flyBySpeed else { return }
+            // A full-screen app (a video, a game) on that display: leave it be.
+            if !ignoresFullScreen, Self.fullScreenApp(on: model.layout.screen) { return }
+            set(.peek)
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            schedule(&openTimer, after: Self.openDelay) { [weak self] in
+                guard let self, self.model.phase == .peek else { return }
+                let still = self.model.layout.hotZone.contains(self.pointer)
+                if still { self.set(.open) } else { self.set(.rest) }
+            }
+        case .peek:
+            if !hot { cancel(&openTimer); set(.rest) }
+        case .open:
+            let shape = model.shapeRect(.open)
+            panel.ignoresMouseEvents = !shape.contains(p)
+            if shape.insetBy(-10).contains(p) || hot {
+                cancel(&closeTimer)
+            } else if closeTimer == nil {
+                schedule(&closeTimer, after: Self.closeDelay) { [weak self] in self?.set(.rest) }
+            }
+        }
+    }
+
+    private var pointer: Vec2 { pointerOverride ?? Vec2(NSEvent.mouseLocation) }
+
+    private func clicked() {
+        let p = pointer
+        switch model.phase {
+        case .rest, .peek:
+            if model.layout.hotZone.contains(p) { set(.open) }
+        case .open:
+            if !model.shapeRect(.open).contains(p) { set(.rest) }
+        }
+    }
+
+    /// `--notch-demo` plays even over a full-screen app.
+    var ignoresFullScreen = false
+
+    /// True when another app's window covers the whole display (a full-screen
+    /// app, or a full-screen video in a browser). Read from the window list
+    /// only when the pointer reaches the notch, so it costs nothing otherwise.
+    static func fullScreenApp(on screen: Rect) -> Bool {
+        let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else { return false }
+        let me = ProcessInfo.processInfo.processIdentifier
+        for w in list {
+            guard (w[kCGWindowLayer as String] as? Int) == 0,
+                  (w[kCGWindowOwnerPID as String] as? Int32) != me,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary,
+                  let q = CGRect(dictionaryRepresentation: b) else { continue }
+            let r = Rect(DesktopGeometry.appKitRect(fromQuartz: q))
+            if abs(r.minX - screen.minX) < 1, abs(r.maxY - screen.maxY) < 1,
+               abs(r.width - screen.width) < 1, abs(r.height - screen.height) < 1 { return true }
+        }
+        return false
+    }
+
+    /// Demo: a click at the current (scripted) pointer.
+    func demoClick() { clicked() }
+
+    // MARK: Phase
+
+    func set(_ phase: NotchPhase) {
+        cancel(&openTimer)
+        cancel(&closeTimer)
+        guard model.phase != phase else { return }
+        if phase == .peek { model.peekCount += 1 }
+        model.phase = phase
+        panel.ignoresMouseEvents = !(phase == .open && model.shapeRect(.open).contains(pointer))
+        onPhaseChange?(phase)
+    }
+
+    private func schedule(_ slot: inout DispatchWorkItem?, after seconds: Double, _ work: @escaping @MainActor () -> Void) {
+        slot?.cancel()
+        let item = DispatchWorkItem { MainActor.assumeIsolated { work() } }
+        slot = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+    }
+
+    private func cancel(_ slot: inout DispatchWorkItem?) {
+        slot?.cancel()
+        slot = nil
+    }
+}

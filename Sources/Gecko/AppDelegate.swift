@@ -21,6 +21,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The pet as a copy tray: drop files and pictures on it, drag them back out.
     private let tray = TrayController()
     private let trayDemo = TrayDemo.requestedFiles().map(TrayDemo.init(files:))
+    /// The pets' home in the notch (stage 1: the notch itself).
+    private let notch = NotchController()
+    private var notchDemo: NotchDemo?
+    private let dragDemo = DragDemo.requested ? DragDemo() : nil
     private var currentScreenID: CGDirectDisplayID?
     private var selfTest: SelfTest?
     /// `--pet gecko|spider` (self-test): overrides the saved choice without saving it.
@@ -52,6 +56,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         accessibility.onChange = { [weak self] in self?.windowTracker.nudge() }
 
         clock.onFrame = { [weak self] dt in self?.frame(dt) }
+        notch.start()
+        if NotchDemo.requested {
+            notchDemo = NotchDemo(notch: notch)
+            pet.followsCursor = false  // the real pointer is not part of the demo
+        }
         observeSystem()
         apply(settings)
 
@@ -102,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ?? cursorTracker.sample(dt: dt, gecko: pet.focus, screens: screens)
         selfTest?.syntheticWindows(dt: dt, screens: screens)
         var scene: DesktopScene?
-        if settings.interactsWithWindows {
+        if settings.interactsWithWindows && dragDemo == nil {
             let down = NSEvent.pressedMouseButtons & 1 != 0
             let riding = gecko?.simulation.surface ?? (pet as? SpiderPet)?.homeSurface ?? .desktop
             scene = windowTracker.update(dt: dt, riding: riding, mouseDown: down || selfTest?.dragging == true,
@@ -121,8 +130,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                        generation: windowTracker.generation, reassert: windowTracker.isHeld)
         if scene != nil, let front = layers.first { watchStack(layer: front.drawLayer, layerID: front.id, dt: dt) }
         trayDemo?.frame(dt: dt, tray: tray, pet: pet)
+        dragDemo?.frame(dt: dt, tray: tray, pet: pet)
+        notchDemo?.frame(dt: dt)
         let trayBusy = tray.frame(dt: dt, pet: pet, overlay: overlay, layerID: layers.first?.id)
-        let activity = trayBusy ? .active : pet.activity
+        let demo = notchDemo != nil || dragDemo != nil
+        let activity = trayBusy || demo ? .active : pet.activity
         clock.setActivity(activity)
         followPetWithClock()
         selfTest?.recordFrame(dt: dt, activity: activity, label: pet.statusLabel)
@@ -154,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // once, when it is first chosen (never during a self-test).
         if pet.kind == .chameleon, selfTest == nil, SelfTest.requestedDuration() == nil { ColourSampler.requestAccess() }
         pet.configure(length: settings.size.length, speedMultiplier: settings.speed.multiplier)
-        pet.followsCursor = new.followsCursor
+        pet.followsCursor = new.followsCursor && notchDemo == nil && dragDemo == nil
         overlay.setVisible(new.isVisible)
         tray.setVisible(new.isVisible)
         if new.isVisible {
@@ -253,6 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         screens = DesktopGeometry.screens()
         windowTracker.displays = screens.map(\.walkable)
         overlay.syncDisplays(screens)
+        notch.relayout()
         pet.setDisplays(screens.map(\.walkable))
         currentScreenID = nil
         if settings.isVisible { frame(0) }
