@@ -33,6 +33,14 @@ public struct CGCanvas: GeckoCanvas {
         context.endTransparencyLayer()
         context.restoreGState()
     }
+
+    public func clip(_ path: GPath, _ content: () -> Void) {
+        context.saveGState()
+        context.addPath(path.cgPath)
+        context.clip()
+        content()
+        context.restoreGState()
+    }
 }
 
 public extension GPath {

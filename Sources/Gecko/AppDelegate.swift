@@ -76,6 +76,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return SpiderPet(length: settings.size.length, speedMultiplier: settings.speed.multiplier,
                              displays: screens.map(\.walkable), start: main?.walkable.center, seed: seed,
                              buildSpeed: SelfTest.buildSpeed())
+        case .snake:
+            return SnakePet(length: settings.size.length, speedMultiplier: settings.speed.multiplier,
+                            displays: screens.map(\.walkable), start: main?.walkable.center, seed: seed)
         }
     }
 

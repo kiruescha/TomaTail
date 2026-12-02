@@ -185,6 +185,7 @@ final class SelfTest {
     func syntheticCursor(dt: Double, screens: [DesktopScreen]) -> CursorInput? {
         guard synthetic else { return nil }
         if let spider { return spiderCursor(dt: dt, spider: spider, screens: screens) }
+        if let snake = pet as? SnakePet { return snakeCursor(dt: dt, snake: snake, screens: screens) }
         let head = simulation.locomotion.position
         guard let s = screens.first(where: { $0.frame.contains(head) }) ?? screens.first else { return nil }
         synthTime += dt
@@ -214,6 +215,35 @@ final class SelfTest {
         synthLast = p
         return CursorInput(position: p, velocity: synthVelocity, stillTime: synthStill,
                            onSameDisplay: DesktopGeometry.screen(containing: p, in: screens)?.id == s.id)
+    }
+
+    /// Snake: wander, then park in front of it long enough for a whole hunt
+    /// (notice, stalk, strike, wrap, squeeze), then move off (release).
+    private func snakeCursor(dt: Double, snake: SnakePet, screens: [DesktopScreen]) -> CursorInput? {
+        guard let s = screens.first(where: { $0.frame.contains(snake.head) }) ?? screens.first else { return nil }
+        synthTime += dt
+        let t = synthTime, L = snake.length
+        let cycle = t.truncatingRemainder(dividingBy: 26)
+        let w = s.walkable
+        var p: Vec2
+        if cycle < 4 || cycle >= 20 {
+            synthAnchor = nil
+            p = w.center + Vec2(0.3 * w.width * sin(0.45 * t), 0.25 * w.height * sin(0.33 * t + 1))
+        } else {
+            if synthAnchor == nil {
+                let fwd = (snake.body.points[0] - snake.body.points[4]).normalized()
+                synthAnchor = w.insetBy(0.3 * L).clamp(snake.head + fwd * (1.2 * L))
+            }
+            p = synthAnchor!
+        }
+        if let last = synthLast, dt > 0 {
+            synthStill = p.distance(to: last) > 0.25 ? 0 : synthStill + dt
+            synthVelocity = GMath.damp(synthVelocity, (p - last) / dt, rate: 25, dt: dt)
+            if synthStill > 0.1 { synthVelocity = .zero }
+            if p.distance(to: last) > 3 * L { synthVelocity = .zero; synthStill = 1 }
+        }
+        synthLast = p
+        return CursorInput(position: p, velocity: synthVelocity, stillTime: synthStill, onSameDisplay: true)
     }
 
     init(duration: Double, overlay: OverlayController, pet: Pet, windowTracker: WindowTracker) {

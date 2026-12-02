@@ -16,6 +16,7 @@ private struct Moved: GeckoCanvas {
     func fill(_ path: GPath, color: RGBA) { base.fill(path.translated(by: by), color: color) }
     func stroke(_ path: GPath, color: RGBA, width: Double) { base.stroke(path.translated(by: by), color: color, width: width) }
     func group(opacity: Double, _ content: () -> Void) { base.group(opacity: opacity, content) }
+    func clip(_ path: GPath, _ content: () -> Void) { base.clip(path.translated(by: by), content) }
 }
 
 private struct Tile {

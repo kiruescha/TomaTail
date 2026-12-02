@@ -75,6 +75,21 @@ public struct GPath: Sendable {
         return r
     }
 
+    /// Smooth open curve through all points (uniform Catmull-Rom, ends
+    /// mirrored), appended to this path; starts a new subpath when `startNew`.
+    public mutating func smoothThrough(_ pts: [Vec2], startNew: Bool) {
+        let n = pts.count
+        guard n > 0 else { return }
+        if startNew { move(pts[0]) } else { line(pts[0]) }
+        guard n > 1 else { return }
+        for i in 0..<(n - 1) {
+            let p1 = pts[i], p2 = pts[i + 1]
+            let p0 = i > 0 ? pts[i - 1] : p1 * 2 - p2
+            let p3 = i + 2 < n ? pts[i + 2] : p2 * 2 - p1
+            cubic(p1 + (p2 - p0) / 6, p2 - (p3 - p1) / 6, p2)
+        }
+    }
+
     public func translated(by d: Vec2) -> GPath {
         var r = GPath()
         r.elements = elements.map {
@@ -98,4 +113,11 @@ public protocol GeckoCanvas {
     /// Draws `content` into an offscreen group and composites it once with
     /// `opacity`, so overlapping shapes don't darken each other.
     func group(opacity: Double, _ content: () -> Void)
+    /// Draws `content` clipped to `path` (non-zero winding).
+    func clip(_ path: GPath, _ content: () -> Void)
+}
+
+public extension GeckoCanvas {
+    /// Canvases that can't clip just draw unclipped.
+    func clip(_ path: GPath, _ content: () -> Void) { content() }
 }
