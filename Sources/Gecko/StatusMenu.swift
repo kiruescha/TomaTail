@@ -10,6 +10,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var isPaused = false
     var onPauseToggle: ((Bool) -> Void)?
     var onRequestAccessibility: (() -> Void)?
+    var onRequestScreenAccess: (() -> Void)?
+    var hasScreenAccess: () -> Bool = { false }
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
@@ -46,8 +48,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                 menu.addItem(action("Enable Live Window Tracking…", #selector(requestAccessibility)))
             }
         }
+        if settings.pet == .chameleon {
+            if hasScreenAccess() {
+                let exact = NSMenuItem(title: "Exact Colour Matching: On", action: nil, keyEquivalent: "")
+                exact.isEnabled = false
+                menu.addItem(exact)
+            } else {
+                menu.addItem(action("Enable Exact Colour Matching…", #selector(requestScreenAccess)))
+            }
+        }
         menu.addItem(.separator())
-        menu.addItem(submenu("Pet", PetKind.allCases.map { ($0.displayName, $0 == settings.pet, $0.rawValue) },
+        menu.addItem(submenu("Pet", PetKind.available.map { ($0.displayName, $0 == settings.pet, $0.rawValue) },
                              #selector(pickPet(_:))))
         menu.addItem(submenu("Size", AppSettings.Size.allCases.map { ($0.title, $0 == settings.size, $0.rawValue) },
                              #selector(pickSize(_:))))
@@ -78,6 +89,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func toggleVisible() { settings.isVisible.toggle(); onChange?(settings) }
     @objc private func requestAccessibility() { onRequestAccessibility?() }
+    @objc private func requestScreenAccess() { onRequestScreenAccess?() }
     @objc private func toggleWindows() { settings.interactsWithWindows.toggle(); onChange?(settings) }
     @objc private func toggleFollowCursor() { settings.followsCursor.toggle(); onChange?(settings) }
     @objc private func togglePause() { isPaused.toggle(); onPauseToggle?(isPaused) }

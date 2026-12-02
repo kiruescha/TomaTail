@@ -89,6 +89,11 @@ public final class GeckoSimulation {
     public var gaitOverride: GaitMode?
     /// Cursor interaction on/off (the "Follow Cursor" menu item).
     public var followsCursor = true
+    /// Species tweak (the chameleon): a pounce ends in a tongue shot, not a lunge.
+    public var tongueInsteadOfLunge: Bool {
+        get { behaviour.tongueInsteadOfLunge }
+        set { behaviour.tongueInsteadOfLunge = newValue }
+    }
     /// Latest pointer reading, passed in with `step`.
     public private(set) var cursor: CursorInput?
     /// Which window (or the desktop) the gecko is on. Fed by the scene passed to `step`.

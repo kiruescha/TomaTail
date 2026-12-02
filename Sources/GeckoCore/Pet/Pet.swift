@@ -2,14 +2,19 @@ import Foundation
 
 /// Which creature lives on the desktop. Only one at a time.
 public enum PetKind: String, CaseIterable, Sendable {
-    case gecko, spider
+    case gecko, chameleon, spider
 
     public var displayName: String {
         switch self {
         case .gecko: "Gecko"
+        case .chameleon: "Chameleon"
         case .spider: "Spider"
         }
     }
+
+    /// Pets offered in the picker. The spider is on hold (its code stays, and
+    /// `--pet spider` still runs it in the self-test).
+    public static let available: [PetKind] = [.gecko, .chameleon]
 }
 
 /// Where a pet likes to be.
@@ -31,11 +36,14 @@ public struct PetContext: Sendable {
     public var scene: DesktopScene?
     /// The usable area of each display (`NSScreen.visibleFrame`, see `World.usableArea`).
     public var displays: [Rect]
+    /// The average colour around the pet (nil: unknown). Only the chameleon asks.
+    public var background: RGBA?
 
-    public init(cursor: CursorInput? = nil, scene: DesktopScene? = nil, displays: [Rect] = []) {
+    public init(cursor: CursorInput? = nil, scene: DesktopScene? = nil, displays: [Rect] = [], background: RGBA? = nil) {
         self.cursor = cursor
         self.scene = scene
         self.displays = displays
+        self.background = background
     }
 }
 

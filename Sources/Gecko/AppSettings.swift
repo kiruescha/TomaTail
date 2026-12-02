@@ -32,7 +32,10 @@ struct AppSettings: Equatable {
         if defaults.object(forKey: "visible") != nil { s.isVisible = defaults.bool(forKey: "visible") }
         if defaults.object(forKey: "followCursor") != nil { s.followsCursor = defaults.bool(forKey: "followCursor") }
         if defaults.object(forKey: "windowAware") != nil { s.interactsWithWindows = defaults.bool(forKey: "windowAware") }
-        if let v = defaults.string(forKey: "pet").flatMap(PetKind.init(rawValue:)) { s.pet = v }
+        if let v = defaults.string(forKey: "pet").flatMap(PetKind.init(rawValue:)) {
+            // The spider is on hold: whoever had it gets the chameleon.
+            s.pet = PetKind.available.contains(v) ? v : .chameleon
+        }
         return s
     }
 

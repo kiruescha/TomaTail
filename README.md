@@ -1,8 +1,8 @@
 # Gecko
 
-A small, playful gecko (or a grumpy little spider) that lives on your macOS desktop. Native Swift (AppKit + Core Graphics), no third-party dependencies.
+A small, playful gecko (or a shy chameleon) that lives on your macOS desktop. Native Swift (AppKit + Core Graphics), no third-party dependencies.
 
-**New: the spider.** Pick it in **Pet ▸ Spider** in the menu (one pet at a time; the choice is remembered). See "The spider" below.
+**New: the chameleon.** Pick it in **Pet ▸ Chameleon** in the menu (one pet at a time; the choice is remembered). See "The chameleon" below. The spider is on hold: its code is all still here and `--pet spider` runs it in the self-test, but it isn't offered in the menu (a saved spider choice becomes the chameleon).
 
 **Status: Phase 4 (window awareness).** Windows are layers on the wall the gecko lives on. It climbs onto a window by walking onto it and steps down off its edges. When you drag its window it rides along, holding on tight, and a fast shake can throw it off. If its window closes it drops onto whatever is behind. It likes to rest along window edges, sometimes sneaks behind a window and peeks out from the edge, and if you open a window on top of it, it sneaks back out (or hops on top if there's nowhere to go). When you swipe to another desktop it slides away with the old one, then walks in from the side of the new one. Toggle with **Interact with Windows** in the menu. No permissions needed (optional **Enable Live Window Tracking…** asks for Accessibility to notice window moves a little sooner).
 
@@ -85,7 +85,20 @@ Tuning constants worth playing with: `CursorAttention.Tuning` (awareness radius 
 
 Tuning constants worth playing with: the scan rates in `WindowTracker` (0.25 s idle, 1/30 s after a change); in `BehaviourMachine`: shake-off speed (22 lengths/s, three fast samples, 45% chance), edge-spot share (35%), hide timing; in `GeckoSimulation.checkCover`: 2 s before sneaking out, 4 s before hopping on top.
 
-## The spider
+## The chameleon
+
+Shy, slow and very curious. Same art recipe as the gecko (top-down, flat fills, no outlines, flat black shadow at 16 %, the amber eyes), drawn by `ChameleonPainter` on top of the gecko's skeleton pose.
+
+- **Body:** runs on `GeckoSimulation` (behaviour, windows, cursor, staying on screen), wrapped by `ChameleonPet`: always the crawl gait, at 0.42× the gecko's speeds, with a forward-back rock while walking and now and then a leaf-in-the-wind sway at rest. A plump trunk, a pointed head with a light casque plate, two-lobed "mitten" feet, 3 trunk bands and 3 tail bands.
+- **Tail:** rolls into a spiral (about 1.1 turns, tighter toward the tip) after standing still for 0.7 s, and unrolls to walk.
+- **Eyes:** turret eyes, each with one small amber opening. One follows the gaze; the other wanders on its own (it can look almost straight back) until something is interesting (the pointer, a curious spot), when both lock on.
+- **Tongue:** a still pointer close by gets the gecko's pounce build-up, then a tongue shot (out in 0.1 s, back in 0.35 s, up to 2.8 lengths), then contented chewing. The body stays put (`BehaviourMachine.tongueInsteadOfLunge`).
+- **Colour (`Chameleon/ChameleonColour`):** it **blends, but never disappears**. In OKLab: body = mix(own green, background, 0.55), 0.7 while it watches the pointer; never closer than 0.15 (about ΔE 15) to the background, pushed lighter or darker as needed; it keeps a hint of green on grey. Markings go darker on light backgrounds and lighter on dark ones. A startle flashes darker and higher-contrast for about a second; asleep it goes pale (real chameleons do). A new background has to hold for 0.35 s (0.9 s while walking) before the colour follows, then the change runs from the head to the tail tip as a wave over 1.5–3 s.
+- **Where the colour comes from (`ColourSampler`, app):** with **Screen Recording** permission, a 12×12 ScreenCaptureKit screenshot of the area around its body (our own windows excluded) 2.5 times a second. Asked once, when the chameleon is first chosen; the menu shows **Enable Exact Colour Matching…** while it's off (macOS may want the app relaunched after granting). Without it: the desktop picture under it on the desktop, or the average colour of the app's icon on a window.
+- **Previews:** `swift run gecko-preview preview --chameleon` writes `closeup.png`, `colours.png` (nine backgrounds) and `moments.png` (walking, colour wave, tongue, startled, asleep, eyes apart).
+- **CPU** (`--selftest 25 --pet chameleon --synthetic-cursor`): about 12% of one core with constant pointer play, like the gecko.
+
+## The spider (on hold)
 
 A patient, slightly grumpy homebody. Same art recipe as the gecko: top-down, flat fills, no outlines, a flat black shadow at 16% offset by (0.012 L, −0.02 L), the shared amber cartoon eye (`PetPaint.eye`). Warm grey-brown body, a darker chevron on the round abdomen, lighter leg tips. Every size is a fraction of its body length L (0.45 × the size setting).
 

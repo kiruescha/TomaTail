@@ -142,6 +142,12 @@ public struct BehaviourMachine: Sendable {
     public private(set) var headTilt = 0.0
     /// 0…1: hip shimmy and tail-tip twitch before a pounce.
     public private(set) var pounceWiggle = 0.0
+    /// The chameleon: a pounce ends in a tongue shot at the pointer instead
+    /// of a lunge (the body stays where it is).
+    public var tongueInsteadOfLunge = false
+    /// Incremented for every tongue shot; `tongueTarget` is where it aimed.
+    public private(set) var tongueShots = 0
+    public private(set) var tongueTarget: Vec2?
     /// Incremented for a brief body squash (flinch, landing a lunge).
     public private(set) var squashPulses = 0
     /// Interest in the mouse pointer (species-agnostic perception and motivation).
@@ -499,7 +505,16 @@ public struct BehaviourMachine: Sendable {
                 enterDrive(c, &rng)
                 return
             }
-            if phaseTime >= duration {
+            if phaseTime >= duration, tongueInsteadOfLunge {
+                // The chameleon stays put and shoots its tongue instead.
+                cursorPhase = 2; phaseTime = 0
+                pounceWiggle = 0
+                tongueShots += 1
+                tongueTarget = p
+                var e = expression
+                e.eyeWide = 1.1; e.pupil = 1.5; e.maxHeadYaw = 0.2; e.tailSwing = 0.03
+                expression = e
+            } else if phaseTime >= duration {
                 cursorPhase = 2; phaseTime = 0
                 pounceWiggle = 0
                 face = nil
@@ -520,7 +535,7 @@ public struct BehaviourMachine: Sendable {
             }
         case 2:  // lunge
             lookTarget = p
-            if c.arrived || phaseTime > 0.7 {
+            if tongueInsteadOfLunge ? phaseTime > 0.9 : (c.arrived || phaseTime > 0.7) {
                 cursorPhase = 3; phaseTime = 0
                 target = nil
                 squashPulses += 1

@@ -5,9 +5,12 @@ import GeckoCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings = AppSettings.load()
     private var screens: [DesktopScreen] = []
-    /// The one creature on screen (the gecko or the spider).
+    /// The one creature on screen (the gecko, the chameleon, or the spider).
     private var pet: Pet!
-    private var gecko: GeckoPet? { pet as? GeckoPet }
+    /// The gecko or the chameleon (both run on `GeckoSimulation`).
+    private var gecko: SimulatedPet? { pet as? SimulatedPet }
+    private var chameleon: ChameleonPet? { pet as? ChameleonPet }
+    private let colours = ColourSampler()
     private let overlay = OverlayController()
     private let clock = FrameClock()
     private let cursorTracker = CursorTracker()
@@ -31,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = StatusMenu(settings: settings)
         menu.onChange = { [weak self] in self?.apply($0) }
         menu.onPauseToggle = { [weak self] in self?.pet.isPaused = $0 }
+        menu.onRequestScreenAccess = { ColourSampler.requestAccess(force: true) }
+        menu.hasScreenAccess = { [colours] in colours.hasScreenAccess }
         menu.onRequestAccessibility = { [weak self] in
             AccessibilityWatcher.requestAccess()
             self?.accessibility.followFrontmost()
@@ -45,8 +50,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if let seconds = SelfTest.requestedDuration() {
             selfTest = SelfTest(duration: seconds, overlay: overlay, pet: pet, windowTracker: windowTracker)
-            selfTest?.windowReport = { [windowTracker] in
-                String(format: "windows: %d on screen, %d scans (avg %.2f ms, median %.2f ms, max %.1f ms), %d single-window refreshes",
+            selfTest?.windowReport = { [windowTracker, colours, weak self] in
+                (self?.chameleon.map { c in
+                    "colour: \(colours.samples) samples from \(colours.source), \(colours.failures) failures, "
+                        + "screen access \(colours.hasScreenAccess), adapted to \(c.adaptedTo.map { String(format: "(%.2f %.2f %.2f)", $0.r, $0.g, $0.b) } ?? "nothing")\n"
+                } ?? "") + String(format: "windows: %d on screen, %d scans (avg %.2f ms, median %.2f ms, max %.1f ms), %d single-window refreshes",
                        windowTracker.scene.windows.count, windowTracker.scans, windowTracker.averageScanMilliseconds,
                        windowTracker.scanSpread.median, windowTracker.scanSpread.max, windowTracker.refreshes)
             }
@@ -61,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .gecko:
             return GeckoPet(simulation: GeckoSimulation(settings: simSettings(), world: world(),
                                                         start: main?.walkable.center, seed: seed))
+        case .chameleon:
+            return ChameleonPet(simulation: GeckoSimulation(settings: simSettings(), world: world(),
+                                                            start: main?.walkable.center, seed: seed), seed: seed)
         case .spider:
             return SpiderPet(length: settings.size.length, speedMultiplier: settings.speed.multiplier,
                              displays: screens.map(\.walkable), start: main?.walkable.center, seed: seed,
@@ -90,7 +101,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             scene = windowTracker.update(dt: dt, riding: riding, mouseDown: down || selfTest?.dragging == true,
                                          cursor: down ? DesktopGeometry.cursorLocation() : nil)
         }
-        pet.update(dt: dt, context: PetContext(cursor: cursor, scene: scene, displays: screens.map(\.walkable)))
+        var background: RGBA?
+        if let chameleon {
+            colours.update(dt: dt, centre: chameleon.bodyCentre, radius: 0.7 * settings.size.length,
+                           surface: chameleon.simulation.surface, screens: screens)
+            background = colours.colour
+        }
+        pet.update(dt: dt, context: PetContext(cursor: cursor, scene: scene, displays: screens.map(\.walkable),
+                                               background: background))
         let layers = pet.layers
         overlay.render(layers, screens: screens, scene: gecko?.simulation.surfaces.scene ?? scene ?? .empty,
                        generation: windowTracker.generation, reassert: windowTracker.isHeld)
@@ -123,6 +141,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.save()
         menu?.settings = new
         if switching { switchPet(to: new.pet) }
+        // The chameleon matches colours exactly with Screen Recording: asked
+        // once, when it is first chosen (never during a self-test).
+        if pet.kind == .chameleon, selfTest == nil, SelfTest.requestedDuration() == nil { ColourSampler.requestAccess() }
         pet.configure(length: settings.size.length, speedMultiplier: settings.speed.multiplier)
         pet.followsCursor = new.followsCursor
         overlay.setVisible(new.isVisible)

@@ -13,7 +13,7 @@ final class SelfTest {
         return i + 1 < args.count ? Double(args[i + 1]) ?? 15 : 15
     }
 
-    /// `--pet gecko|spider` runs the self-test with that pet (not saved).
+    /// `--pet gecko|chameleon|spider` runs the self-test with that pet (not saved).
     static func requestedPet() -> PetKind? {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: "--pet"), i + 1 < args.count else { return nil }
@@ -221,7 +221,7 @@ final class SelfTest {
         self.windowTracker = windowTracker
         self.overlay = overlay
         self.pet = pet
-        self.simulation = (pet as? GeckoPet)?.simulation
+        self.simulation = (pet as? SimulatedPet)?.simulation
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
             MainActor.assumeIsolated { self?.finish() }
         }

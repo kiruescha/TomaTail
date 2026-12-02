@@ -28,6 +28,10 @@ if args.contains("--bench") {
     benchmarkDrawing()
     exit(0)
 }
+if args.contains("--chameleon") {
+    renderChameleonPreviews(to: out.appendingPathComponent("chameleon", isDirectory: true))
+    exit(0)
+}
 if args.contains("--spider") {
     renderSpiderPreviews(to: out.appendingPathComponent("spider", isDirectory: true))
     exit(0)
