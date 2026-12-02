@@ -8,7 +8,7 @@ import GeckoRender
 //   chameleon/colours.png   – adapted to white, dark, blue, orange, green and
 //                             wallpaper-like backgrounds (blends, stays visible)
 //   chameleon/moments.png   – walking (rocking, tail unrolled), the colour wave,
-//                             the tongue, startle colours, asleep (pale), eyes apart
+//                             the tongue, startle colours, asleep (pale), eyes apart, a fly
 
 private struct Moved: GeckoCanvas {
     let base: GeckoCanvas
@@ -131,5 +131,8 @@ func renderChameleonPreviews(to dir: URL) {
     looker.simulation.force(.idle)
     run(looker, seconds: 3.3, background: nil)
     moments.append(tile("eyes apart", neutral, looker))
+    let hunter = makeChameleon(seed: 12)
+    run(hunter, seconds: 120, background: nil, until: { $0.look.fly != nil && $0.look.tongueOut > 0.6 })
+    moments.append(tile("fly caught", neutral, hunter))
     writeSheet(moments, columns: 3, size: 300, scale: 2, to: dir.appendingPathComponent("moments.png"))
 }

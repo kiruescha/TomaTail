@@ -94,6 +94,11 @@ public final class GeckoSimulation {
         get { behaviour.tongueInsteadOfLunge }
         set { behaviour.tongueInsteadOfLunge = newValue }
     }
+    /// Species tuning of the pointer perception.
+    public var attentionTuning: CursorAttention.Tuning {
+        get { behaviour.attentionTuning }
+        set { behaviour.attentionTuning = newValue }
+    }
     /// Latest pointer reading, passed in with `step`.
     public private(set) var cursor: CursorInput?
     /// Which window (or the desktop) the gecko is on. Fed by the scene passed to `step`.

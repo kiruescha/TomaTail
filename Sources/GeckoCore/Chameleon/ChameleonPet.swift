@@ -30,6 +30,8 @@ public final class ChameleonPet: SimulatedPet {
         public var minChange = 0.035
         /// How far the tongue reaches, in body lengths.
         public var tongueReach = 2.8
+        /// Seconds between flies while it rests (one turns up, buzzes, gets caught).
+        public var flyInterval = (10.0, 26.0)
         public init() {}
     }
 
@@ -70,12 +72,21 @@ public final class ChameleonPet: SimulatedPet {
     private var lastTongueShots = 0
     private var tongueTime: Double?
     private var tongueAim: Vec2?
+    // The fly it catches now and then.
+    private var flyTimer = 6.0
+    private var fly: (anchor: Vec2, age: Double, life: Double, caught: Bool)?
 
     public init(simulation: GeckoSimulation, seed: UInt64 = 0xCAFE) {
         self.simulation = simulation
         rng = SeededRandom(seed: seed ^ 0x5EED)
         simulation.gaitOverride = .crawl
         simulation.tongueInsteadOfLunge = true
+        // It likes the tongue: a still pointer gets it sooner and more often than the gecko's pounce.
+        var attention = simulation.attentionTuning
+        attention.pounceRadius = 2.7
+        attention.pounceDelay = 0.9...1.9
+        attention.pounceRefractory = 2.5...5
+        simulation.attentionTuning = attention
         simulation.setSettings(.init(length: simulation.settings.length,
                                      speedMultiplier: simulation.settings.speedMultiplier * tuning.speedFactor))
         pose = simulation.pose()
@@ -96,6 +107,7 @@ public final class ChameleonPet: SimulatedPet {
         if !isPaused {
             time += dt
             updateBody(dt)
+            updateFly(dt)
             updateEyes(dt)
             updateTongue(dt)
         }
@@ -115,7 +127,7 @@ public final class ChameleonPet: SimulatedPet {
     public var bodyCentre: Vec2 { pose.body.min { abs($0.t - 0.3) < abs($1.t - 0.3) }?.point ?? focus }
     public var activity: PetActivity {
         let a = simulation.activity
-        if tongueTime != nil { return .active }
+        if tongueTime != nil || fly != nil { return .active }
         if a == .calm && (wave != nil || stress > 0.02 || abs(look.tailCurl - curlTarget) > 0.02 || swayLeft > 0) {
             return .gentle
         }
@@ -248,6 +260,7 @@ public final class ChameleonPet: SimulatedPet {
         let heading = pose.heading.angle
         let behaviour = simulation.behaviour
         let engaged = behaviour.attention.isEngaged || behaviour.state == .curious || behaviour.state == .pounce
+            || look.fly != nil
         wanderTimer -= dt
         if wanderTimer <= 0 {
             wanderAngle = rng.range(-2.4, 2.4)  // it can look almost straight back
@@ -258,7 +271,9 @@ public final class ChameleonPet: SimulatedPet {
             let gazeAngle = gaze.length > 1e-6 ? gaze.angle : heading
             // Eye 0 follows the gaze; eye 1 wanders unless something is interesting.
             let target: Double
-            if i == 0 || engaged || behaviour.lookTarget != nil && behaviour.state != .idle {
+            if let f = look.fly, i < pose.eyes.count {
+                target = (f - pose.eyes[i].center).angle  // both eyes on the fly
+            } else if i == 0 || engaged || behaviour.lookTarget != nil && behaviour.state != .idle {
                 target = gazeAngle
             } else {
                 // Wander on its own side of the head.
@@ -274,6 +289,47 @@ public final class ChameleonPet: SimulatedPet {
     public func shootTongue(at p: Vec2) {
         tongueTime = 0
         tongueAim = p
+    }
+
+    /// Now and then, while it rests, a fly turns up in front of it, buzzes
+    /// about, both eyes lock on, and the tongue gets it.
+    private func updateFly(_ dt: Double) {
+        let L = simulation.settings.length
+        let state = simulation.state
+        let calm = [.idle, .look, .grip].contains(state) && !simulation.behaviour.attention.isEngaged
+        guard var f = fly else {
+            look.fly = nil
+            guard calm, tongueTime == nil else { return }
+            flyTimer -= dt
+            guard flyTimer <= 0 else { return }
+            flyTimer = rng.range(tuning.flyInterval.0, tuning.flyInterval.1)
+            let heading = simulation.locomotion.heading
+            for _ in 0..<6 {
+                let p = head + Vec2.fromAngle(heading + rng.range(-0.9, 0.9)) * (rng.range(1.2, 2.2) * L)
+                if simulation.world.contains(p, margin: 0.3 * L) {
+                    fly = (p, 0, rng.range(1.4, 3.0), false)
+                    break
+                }
+            }
+            return
+        }
+        f.age += dt
+        // It wanders off if the chameleon gets busy with something else.
+        if !f.caught && !calm && tongueTime == nil { fly = nil; look.fly = nil; return }
+        if !f.caught {
+            let t = f.age
+            let buzz = Vec2(sin(t * 7.3) + 0.5 * sin(t * 13.1), cos(t * 5.9) + 0.4 * sin(t * 11.7)) * (0.12 * L)
+            look.fly = f.anchor + buzz + Vec2(sin(t * 0.9), cos(t * 1.3)) * (0.15 * L)
+            if f.age >= f.life, tongueTime == nil { shootTongue(at: look.fly!) }
+            if tongueTime != nil { tongueAim = look.fly }
+            if look.tongueOut > 0.97 { f.caught = true }
+        } else {
+            // Caught: it rides the tongue back in, then it's gone.
+            look.fly = look.tongueTip.map { tip in Vec2.lerp(head, tip, look.tongueOut) }
+            if tongueTime == nil || look.tongueOut < 0.05 { fly = nil; look.fly = nil; return }
+        }
+        look.flyAge = f.age
+        fly = f
     }
 
     private func updateTongue(_ dt: Double) {

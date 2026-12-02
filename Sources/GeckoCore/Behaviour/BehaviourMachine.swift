@@ -145,6 +145,11 @@ public struct BehaviourMachine: Sendable {
     /// The chameleon: a pounce ends in a tongue shot at the pointer instead
     /// of a lunge (the body stays where it is).
     public var tongueInsteadOfLunge = false
+    /// Species tuning of the pointer perception (distances in body sizes).
+    public var attentionTuning: CursorAttention.Tuning {
+        get { attention.tuning }
+        set { attention.tuning = newValue }
+    }
     /// Incremented for every tongue shot; `tongueTarget` is where it aimed.
     public private(set) var tongueShots = 0
     public private(set) var tongueTarget: Vec2?
@@ -1013,7 +1018,7 @@ public struct BehaviourMachine: Sendable {
 
         case .pounce:
             attention.didPounce(rng: &rng)
-            duration = rng.range(0.9, 1.7)  // wiggle time
+            duration = tongueInsteadOfLunge ? rng.range(0.35, 0.7) : rng.range(0.9, 1.7)  // wiggle time
             maxTurnRate = 4
             e.legExtend = 0.84; e.headScale = 0.97; e.toeSpread = 1; e.padScale = 1.3; e.pupil = 1.55
             e.eyeWide = 1.08; e.maxHeadYaw = 0.35; e.tailSwing = 0.08; e.breathPeriod = 1.4

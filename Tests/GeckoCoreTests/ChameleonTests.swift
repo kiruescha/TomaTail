@@ -135,6 +135,19 @@ final class ChameleonTests: XCTestCase {
         }
     }
 
+    func testCatchesFliesOnItsOwn() {
+        let pet = makePet(seed: 7)
+        var shots = 0, wasOut = false, sawFly = false
+        run(pet, seconds: 180) { p in
+            if p.look.fly != nil { sawFly = true }
+            let out = p.look.tongueOut > 0.9
+            if out && !wasOut { shots += 1 }
+            wasOut = out
+        }
+        XCTAssertTrue(sawFly)
+        XCTAssertGreaterThanOrEqual(shots, 3, "hardly uses its tongue")
+    }
+
     func testStartleFlashesDarker() {
         let pet = makePet()
         let white = RGBA(1, 1, 1)

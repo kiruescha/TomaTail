@@ -22,6 +22,9 @@ public struct ChameleonLook: Sendable {
     public var tongueOut = 0.0
     /// Chewing after a catch: a little jaw bob, 0 … 1.
     public var chew = 0.0
+    /// A tiny fly buzzing about (nil: none), and its age for the wingbeat.
+    public var fly: Vec2?
+    public var flyAge = 0.0
     public init() {}
 }
 
@@ -60,6 +63,7 @@ public struct ChameleonPainter {
         }
         drawShadow(shape, on: canvas)
         drawTongue(shape, look: look, on: canvas)
+        if let f = look.fly { drawFly(at: f, age: look.flyAge, L: pose.length, on: canvas) }
         drawBody(shape, palette: look.palette, from: 0, on: canvas, details: true)
         if look.waveFront < 1.02 {
             // The old colours behind the wave front, with a band of the
@@ -86,6 +90,7 @@ public struct ChameleonPainter {
         let toe = 0.05 * pose.length
         for l in shape.legs { pts.append(l.knee); pts.append(l.foot + Vec2(toe, toe)); pts.append(l.foot - Vec2(toe, toe)) }
         for e in shape.eyes { let r = e.radius * 1.1; pts.append(e.center + Vec2(r, r)); pts.append(e.center - Vec2(r, r)) }
+        if let f = look.fly { let r = 0.06 * pose.length; pts.append(f + Vec2(r, r)); pts.append(f - Vec2(r, r)) }
         if let tip = look.tongueTip, look.tongueOut > 0 {
             let r = 0.04 * pose.length
             pts.append(tip + Vec2(r, r)); pts.append(tip - Vec2(r, r))
@@ -239,6 +244,18 @@ public struct ChameleonPainter {
         let tip = Vec2.lerp(root, target, look.tongueOut)
         canvas.stroke(.polyline([root, tip]), color: tongue, width: 0.022 * L)
         canvas.fill(.circle(tip, 0.026 * L), color: tongueTip)
+    }
+
+    /// A tiny fly in the same flat style: a dark body and two pale, beating wings.
+    private func drawFly(at p: Vec2, age: Double, L: Double, on canvas: GeckoCanvas) {
+        let beat = 0.5 + 0.5 * sin(age * 2 * .pi * 18)
+        canvas.fill(.circle(p + PetPaint.shadowOffset(L) * 0.6, 0.016 * L), color: RGBA(0, 0, 0, shadowOpacity))
+        for side in [-1.0, 1.0] {
+            let dir = Vec2.fromAngle(.pi / 2 + side * (0.5 + 0.5 * beat))
+            canvas.fill(.ellipse(center: p + dir * (0.017 * L), rx: 0.02 * L, ry: 0.011 * L, angle: dir.angle),
+                        color: RGBA(1, 1, 1, 0.75))
+        }
+        canvas.fill(.circle(p, 0.014 * L), color: RGBA(0.16, 0.16, 0.18))
     }
 
     /// Legs, body and markings in one palette, from fraction `from` down.
