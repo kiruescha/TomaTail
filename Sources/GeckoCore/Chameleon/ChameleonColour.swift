@@ -32,6 +32,34 @@ public struct OKLab: Equatable, Sendable {
         return RGBA(enc(r), enc(g), enc(bl))
     }
 
+    /// Linear sRGB of this colour (may be outside 0…1).
+    private var linear: (Double, Double, Double) {
+        let l = pow(L + 0.3963377774 * a + 0.2158037573 * b, 3)
+        let m = pow(L - 0.1055613458 * a - 0.0638541728 * b, 3)
+        let s = pow(L - 0.0894841775 * a - 1.2914855480 * b, 3)
+        return (4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+                -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+                -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
+    }
+
+    public var isDisplayable: Bool {
+        let (r, g, b) = linear
+        let e = 1e-4
+        return r >= -e && r <= 1 + e && g >= -e && g <= 1 + e && b >= -e && b <= 1 + e
+    }
+
+    /// The same lightness and hue with chroma reduced until sRGB can show it,
+    /// so clipping never changes how far it is from another colour.
+    public var displayable: OKLab {
+        if isDisplayable { return self }
+        var lo = 0.0, hi = 1.0
+        for _ in 0..<18 {
+            let mid = (lo + hi) / 2
+            if scaledChroma(mid).isDisplayable { lo = mid } else { hi = mid }
+        }
+        return scaledChroma(lo)
+    }
+
     public var chroma: Double { (a * a + b * b).squareRoot() }
     public func distance(to o: OKLab) -> Double {
         let dL = L - o.L, da = a - o.a, db = b - o.b
@@ -41,6 +69,20 @@ public struct OKLab: Equatable, Sendable {
         OKLab(GMath.lerp(x.L, y.L, t), GMath.lerp(x.a, y.a, t), GMath.lerp(x.b, y.b, t))
     }
     public func scaledChroma(_ k: Double) -> OKLab { OKLab(L, a * k, b * k) }
+
+    /// Mixes lightness, chroma and hue separately (OKLCh), so two vivid
+    /// colours mix into a vivid one instead of a muddy grey-brown.
+    public static func mixPolar(_ x: OKLab, _ y: OKLab, _ t: Double) -> OKLab {
+        let cx = x.chroma, cy = y.chroma
+        // A nearly grey side has no meaningful hue: keep the other one's.
+        let hx = cx > 0.02 ? atan2(x.b, x.a) : atan2(y.b, y.a)
+        let hy = cy > 0.02 ? atan2(y.b, y.a) : hx
+        // Hue moves a bit ahead of lightness, so it reads as "a yellow
+        // chameleon", and it never gets duller than the duller of the two.
+        let h = hx + GMath.wrapAngle(hy - hx) * min(1, t * 1.3)
+        let c = max(GMath.lerp(cx, cy, t), min(cx, cy))
+        return OKLab(GMath.lerp(x.L, y.L, t), c * cos(h), c * sin(h))
+    }
 }
 
 /// The chameleon's four flat tones, in the gecko's recipe: body, a darker
@@ -67,7 +109,7 @@ public struct ChameleonPalette: Equatable, Sendable {
 public enum ChameleonColour {
     public struct Tuning: Sendable {
         /// Its own leafy green.
-        public var base = RGBA(0.52, 0.72, 0.40)
+        public var base = RGBA(0.50, 0.78, 0.30)
         /// How far the body moves toward the background (0 … 1).
         public var blend = 0.55
         /// Blend while it stares at the pointer and tries to hide (still clamped).
@@ -91,7 +133,7 @@ public enum ChameleonColour {
         let base = OKLab(t.base)
         var body = base
         let bg = background.map(OKLab.init)
-        if let bg { body = OKLab.mix(base, bg, blend) }
+        if let bg { body = OKLab.mixPolar(base, bg, blend) }
         // Keep a hint of green: a fully grey chameleon looks like a hole.
         if body.chroma < t.minChroma {
             let dir = base.chroma > 0 ? (base.a / base.chroma, base.b / base.chroma) : (0, 0)
@@ -106,11 +148,23 @@ public enum ChameleonColour {
             body.L -= 0.22 * stress
             body = body.scaledChroma(1 + 0.6 * stress)
         }
-        if let bg { body = separated(body, from: bg, by: t.minContrast) }
         body.L = GMath.clamp(body.L, 0.2, 0.95)
+        body = body.displayable
+        if let bg {
+            let before = body.L
+            body = separated(body, from: bg, by: t.minContrast)
+            // Pushed darker or lighter for contrast: keep the colour rich, not
+            // muddy (and check the contrast again afterwards).
+            if abs(body.L - before) > 0.02 {
+                let richer = body.scaledChroma(1.15).displayable
+                if richer.distance(to: bg) >= t.minContrast { body = richer }
+            }
+        }
 
         // Markings keep their contrast: darker on light backgrounds, lighter on dark ones.
         let bgL = bg?.L ?? 1
+        body = body.displayable
+        if let bg, body.distance(to: bg) < t.minContrast { body = separated(body, from: bg, by: t.minContrast).displayable }
         var markings = body
         if bgL > 0.45 || body.L > 0.75 {
             markings.L -= 0.12 + 0.16 * stress

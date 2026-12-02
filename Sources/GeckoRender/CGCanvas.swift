@@ -33,6 +33,58 @@ public struct CGCanvas: GeckoCanvas {
         context.endTransparencyLayer()
         context.restoreGState()
     }
+
+    public func clip(_ path: GPath, _ content: () -> Void) {
+        context.saveGState()
+        context.addPath(path.cgPath)
+        context.clip()
+        content()
+        context.restoreGState()
+    }
+
+    /// A vector in user space as a device-space offset (shadows are set in
+    /// device space, untouched by the current transform).
+    private func device(_ v: Vec2) -> CGSize {
+        let m = context.userSpaceToDeviceSpaceTransform
+        return CGSize(width: v.x * m.a + v.y * m.c, height: v.x * m.b + v.y * m.d)
+    }
+
+    private var deviceScale: Double {
+        let m = context.userSpaceToDeviceSpaceTransform
+        return Double(abs(m.a * m.d - m.b * m.c)).squareRoot()
+    }
+
+    /// Only the blurred shadow of the shape lands: the shape itself is drawn
+    /// far away and its shadow offset back onto the spot.
+    public func fillBlurred(_ path: GPath, color: RGBA, radius: Double) {
+        let far = Vec2(20_000, 0)
+        context.saveGState()
+        context.setShadow(offset: device(-far), blur: CGFloat(radius * deviceScale), color: color.cgColor)
+        context.addPath(path.translated(by: far).cgPath)
+        context.setFillColor(RGBA(0, 0, 0, color.a).cgColor)
+        context.fillPath()
+        context.restoreGState()
+    }
+
+    public func shadowed(offset: Vec2, blur: Double, color: RGBA, _ content: () -> Void) {
+        context.saveGState()
+        context.setShadow(offset: device(offset), blur: CGFloat(blur * deviceScale), color: color.cgColor)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        content()
+        context.endTransparencyLayer()
+        context.restoreGState()
+    }
+
+    public func fill(_ path: GPath, center: Vec2, radius: Double, inner: RGBA, outer: RGBA) {
+        guard let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                 colors: [inner.cgColor, outer.cgColor] as CFArray, locations: [0, 1]) else { return }
+        context.saveGState()
+        context.addPath(path.cgPath)
+        context.clip()
+        context.drawRadialGradient(g, startCenter: center.cg, startRadius: 0, endCenter: center.cg,
+                                   endRadius: CGFloat(radius), options: [.drawsAfterEndLocation])
+        context.restoreGState()
+    }
 }
 
 public extension GPath {

@@ -75,6 +75,28 @@ public struct GPath: Sendable {
         return r
     }
 
+    /// This path with its last subpath closed.
+    public func closed() -> GPath {
+        var r = self
+        r.close()
+        return r
+    }
+
+    /// Smooth open curve through all points (uniform Catmull-Rom, ends
+    /// mirrored), appended to this path; starts a new subpath when `startNew`.
+    public mutating func smoothThrough(_ pts: [Vec2], startNew: Bool) {
+        let n = pts.count
+        guard n > 0 else { return }
+        if startNew { move(pts[0]) } else { line(pts[0]) }
+        guard n > 1 else { return }
+        for i in 0..<(n - 1) {
+            let p1 = pts[i], p2 = pts[i + 1]
+            let p0 = i > 0 ? pts[i - 1] : p1 * 2 - p2
+            let p3 = i + 2 < n ? pts[i + 2] : p2 * 2 - p1
+            cubic(p1 + (p2 - p0) / 6, p2 - (p3 - p1) / 6, p2)
+        }
+    }
+
     public func translated(by d: Vec2) -> GPath {
         var r = GPath()
         r.elements = elements.map {
@@ -98,4 +120,21 @@ public protocol GeckoCanvas {
     /// Draws `content` into an offscreen group and composites it once with
     /// `opacity`, so overlapping shapes don't darken each other.
     func group(opacity: Double, _ content: () -> Void)
+    /// Draws `content` clipped to `path` (non-zero winding).
+    func clip(_ path: GPath, _ content: () -> Void)
+    /// Fills `path` softened by a Gaussian blur of `radius` (world units):
+    /// airbrushed shading and highlights.
+    func fillBlurred(_ path: GPath, color: RGBA, radius: Double)
+    /// Draws `content` with a soft drop shadow (offset and blur in world units).
+    func shadowed(offset: Vec2, blur: Double, color: RGBA, _ content: () -> Void)
+    /// Fills `path` with a radial gradient from `inner` at `center` to `outer` at `radius`.
+    func fill(_ path: GPath, center: Vec2, radius: Double, inner: RGBA, outer: RGBA)
+}
+
+/// Fallbacks for canvases without the richer operations (they draw flat).
+public extension GeckoCanvas {
+    func clip(_ path: GPath, _ content: () -> Void) { content() }
+    func fillBlurred(_ path: GPath, color: RGBA, radius: Double) { fill(path, color: color) }
+    func shadowed(offset: Vec2, blur: Double, color: RGBA, _ content: () -> Void) { content() }
+    func fill(_ path: GPath, center: Vec2, radius: Double, inner: RGBA, outer: RGBA) { fill(path, color: outer) }
 }

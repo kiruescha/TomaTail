@@ -16,6 +16,16 @@ private struct Moved: GeckoCanvas {
     func fill(_ path: GPath, color: RGBA) { base.fill(path.translated(by: by), color: color) }
     func stroke(_ path: GPath, color: RGBA, width: Double) { base.stroke(path.translated(by: by), color: color, width: width) }
     func group(opacity: Double, _ content: () -> Void) { base.group(opacity: opacity, content) }
+    func clip(_ path: GPath, _ content: () -> Void) { base.clip(path.translated(by: by), content) }
+    func fillBlurred(_ path: GPath, color: RGBA, radius: Double) {
+        base.fillBlurred(path.translated(by: by), color: color, radius: radius)
+    }
+    func shadowed(offset: Vec2, blur: Double, color: RGBA, _ content: () -> Void) {
+        base.shadowed(offset: offset, blur: blur, color: color, content)
+    }
+    func fill(_ path: GPath, center: Vec2, radius: Double, inner: RGBA, outer: RGBA) {
+        base.fill(path.translated(by: by), center: center + by, radius: radius, inner: inner, outer: outer)
+    }
 }
 
 private struct Tile {
@@ -63,6 +73,41 @@ private func writeSheet(_ tiles: [Tile], columns: Int, size: Double, scale: Doub
     print("wrote \(url.path): " + tiles.map(\.title).joined(separator: " | "))
 }
 
+/// A sheet laid out like Kirill's reference: one row per colour, one column per pose.
+private func renderStyleSheet(to url: URL) {
+    let cream = RGBA(0.99, 0.97, 0.95)
+    let colours: [(String, RGBA?)] = [("green", nil), ("yellow", RGBA(0.93, 0.76, 0.36)),
+                                      ("blue", RGBA(0.36, 0.66, 0.78)), ("orange", RGBA(0.96, 0.55, 0.36))]
+    var tiles: [Tile] = []
+    for (row, (_, bg)) in colours.enumerated() {
+        func pet(_ seed: UInt64) -> ChameleonPet {
+            let p = makeChameleon(seed: seed)
+            if let bg { p.adapt(to: bg, instantly: true) }
+            return p
+        }
+        let seed = UInt64(20 + row)
+        // Walking (tail out).
+        let walker = pet(seed); walker.simulation.force(.walk)
+        run(walker, seconds: 1.4, background: bg)
+        tiles.append(tile("walk", cream, walker))
+        // Resting, tail rolled up.
+        let rest = pet(seed); rest.simulation.force(.idle)
+        run(rest, seconds: 12, background: bg, until: { $0.look.tailCurl > 0.97 && $0.simulation.locomotion.speed < 1 })
+        tiles.append(tile("rest", cream, rest))
+        // Tongue.
+        let tongue = pet(seed); tongue.simulation.force(.idle)
+        run(tongue, seconds: 12, background: bg, until: { $0.look.tailCurl > 0.9 && $0.simulation.locomotion.speed < 1 })
+        tongue.shootTongue(at: tongue.head + Vec2.fromAngle(tongue.simulation.locomotion.heading) * 75)
+        run(tongue, seconds: 0.15, background: bg)
+        tiles.append(tile("tongue", cream, tongue))
+        // Asleep.
+        let sleeper = pet(seed); sleeper.simulation.force(.sleep)
+        run(sleeper, seconds: 6, background: bg)
+        tiles.append(tile("sleep", cream, sleeper))
+    }
+    writeSheet(tiles, columns: 4, size: 190, scale: 3, to: url)
+}
+
 func renderChameleonPreviews(to dir: URL) {
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let neutral = RGBA(0.93, 0.93, 0.91)
@@ -74,7 +119,8 @@ func renderChameleonPreviews(to dir: URL) {
     rest.isPaused = true  // hold still while the tail rolls up
     rest.isPaused = false
     run(rest, seconds: 12, background: nil, until: { $0.look.tailCurl > 0.97 && $0.simulation.locomotion.speed < 1 })
-    writeSheet([tile("rest", neutral, rest)], columns: 1, size: 260, scale: 4, to: dir.appendingPathComponent("closeup.png"))
+    renderStyleSheet(to: dir.appendingPathComponent("style.png"))
+    writeSheet([tile("rest", neutral, rest)], columns: 1, size: 170, scale: 5, to: dir.appendingPathComponent("closeup.png"))
 
     // Adapted colours.
     let backgrounds: [(String, RGBA)] = [
