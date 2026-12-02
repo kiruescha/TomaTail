@@ -15,6 +15,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onTakeClipboard: (() -> Void)?
     var onEmptyTray: (() -> Void)?
     var trayCount: () -> Int = { 0 }
+    /// Pomodoro: "Start Focus" / "Pause" / "Resume", and whether it runs.
+    var timerPlayTitle: () -> String = { "Start Focus" }
+    var timerIsIdle: () -> Bool = { true }
+    var onTimerPlayPause: (() -> Void)?
+    var onTimerStop: (() -> Void)?
+    /// The pet's home in the notch.
+    var petIsHome: () -> Bool = { false }
+    var onHomeToggle: (() -> Void)?
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
@@ -61,6 +69,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             }
         }
         menu.addItem(.separator())
+        menu.addItem(action(timerPlayTitle(), #selector(timerPlayPause), key: "p"))
+        let stop = action("Stop Timer", #selector(timerStop))
+        stop.isEnabled = !timerIsIdle()
+        menu.addItem(stop)
+        let home = action(petIsHome() ? "Call \(name) Out" : "Send \(name) Home", #selector(homeToggle))
+        home.isEnabled = settings.isVisible
+        menu.addItem(home)
+        menu.addItem(.separator())
         let take = action("Put Clipboard on \(name)", #selector(takeClipboard))
         take.isEnabled = settings.isVisible
         menu.addItem(take)
@@ -104,6 +120,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func toggleWindows() { settings.interactsWithWindows.toggle(); onChange?(settings) }
     @objc private func toggleFollowCursor() { settings.followsCursor.toggle(); onChange?(settings) }
     @objc private func togglePause() { isPaused.toggle(); onPauseToggle?(isPaused) }
+    @objc private func timerPlayPause() { onTimerPlayPause?() }
+    @objc private func timerStop() { onTimerStop?() }
+    @objc private func homeToggle() { onHomeToggle?() }
+
     @objc private func takeClipboard() { onTakeClipboard?() }
     @objc private func emptyTray() { onEmptyTray?() }
     @objc private func quit() { NSApp.terminate(nil) }

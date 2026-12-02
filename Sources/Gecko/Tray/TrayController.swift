@@ -21,6 +21,12 @@ import GeckoRender
 final class TrayController {
     let store: TrayStore
     private let watcher = DragWatcher()
+    /// Something that can go on the tray is being dragged right now.
+    var isDraggingContent: Bool { (watcher.isDragging && watcher.isTrayable) || demoDragging }
+    /// The tray's contents changed (the notch's shelf follows it).
+    var onItemsChange: (() -> Void)?
+    /// A content drag started or ended anywhere on screen.
+    var onDragChange: ((Bool) -> Void)?
     private let panel = TrayPanel()
     /// The menu's "Pause Moving" (restored after the tray paused the pet).
     var userPaused: () -> Bool = { false }
@@ -53,7 +59,10 @@ final class TrayController {
         let store = store ?? TrayStore()
         self.store = store
         known = Set(store.items.map(\.id))
-        store.onChange = { [weak self] in self?.storeChanged() }
+        store.onChange = { [weak self] in
+            self?.storeChanged()
+            self?.onItemsChange?()
+        }
         let view = panel.trayView
         view.canAccept = { [weak self] p in self?.canAccept(Vec2(p)) ?? false }
         view.onHover = { [weak self] over in self?.hoverDrop = over }
@@ -65,6 +74,7 @@ final class TrayController {
             guard let self, op != [], !NSEvent.modifierFlags.contains(.option) else { return }
             self.store.remove(Set(ids))
         }
+        watcher.onChange = { [weak self] dragging in self?.onDragChange?(dragging) }
         watcher.start()
     }
 

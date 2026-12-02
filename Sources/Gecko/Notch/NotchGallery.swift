@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import GeckoCore
 import GeckoRender
+import UniformTypeIdentifiers
 
 /// `Gecko --notch-gallery <dir>`: draws every look of the notch into PNGs
 /// (offscreen, nothing appears on screen) over the top of the desktop
@@ -64,11 +65,19 @@ enum NotchGallery {
                 breakRunning(m, ago: 108, now: now)
             },
             Shot(name: "8-peek", phase: .peek) { _ in },
+            Shot(name: "11-shelf", phase: .open) { m in
+                m.shelf = sampleShelf()
+            },
+            Shot(name: "12-drop", phase: .open) { m in
+                m.shelf = Array(sampleShelf().prefix(2))
+                m.dropTargeted = true
+            },
         ]
         for shot in shots {
             let room = PetRoom(size: NotchModel.roomSize, seed: 7)
             let model = NotchModel(layout: layout, room: room)
             model.now = now
+            model.isPreview = true
             shot.setup(model)
             room.lamp = NotchStyle.lampColour(model.timer.phase)
             room.settle(seconds: 6)
@@ -81,6 +90,18 @@ enum NotchGallery {
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(shot.name + ".png"))
             print("wrote \(shot.name)")
         }
+    }
+
+    /// A few things on the tray, with their real icons.
+    private static func sampleShelf() -> [ShelfItem] {
+        let icon = { (t: UTType) in NSWorkspace.shared.icon(for: t) }
+        return [
+            ShelfItem(id: UUID(), name: "Отчёт.pdf", image: icon(.pdf)),
+            ShelfItem(id: UUID(), name: "Скриншот.png", image: icon(.png)),
+            ShelfItem(id: UUID(), name: "Проект", image: icon(.folder)),
+            ShelfItem(id: UUID(), name: "Заметки.txt", image: icon(.plainText)),
+            ShelfItem(id: UUID(), name: "Видео.mov", image: icon(.quickTimeMovie)),
+        ]
     }
 
     /// Plays `count` whole rounds (focus and its break) in the past, so the

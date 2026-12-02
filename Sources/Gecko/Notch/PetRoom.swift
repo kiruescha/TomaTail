@@ -144,6 +144,10 @@ final class PetRoom: ObservableObject {
 struct PetRoomView: View {
     @ObservedObject var room: PetRoom
     var tint: Color
+    var shelf: [ShelfItem] = []
+    var dropTargeted = false
+    var dragItem: (UUID) -> NSItemProvider? = { _ in nil }
+    var onRemove: (UUID) -> Void = { _ in }
 
     var body: some View {
         ZStack {
@@ -170,6 +174,26 @@ struct PetRoomView: View {
             if room.isSleeping, let p = room.head {
                 SleepZ().position(x: p.x + 16, y: p.y - 16)
             }
+            // The files it brought home, lying in the room beside it.
+            if !room.isOut, !shelf.isEmpty {
+                ShelfRow(items: shelf, tint: tint, dragItem: dragItem, onRemove: onRemove)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(tint, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                VStack(spacing: 4) {
+                    Image(systemName: "tray.and.arrow.down.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("Отпусти: \(room.name.lowercased()) заберёт")
+                        .font(NotchStyle.rounded(11.5, .semibold))
+                }
+                .foregroundStyle(tint)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Capsule().fill(Color.black.opacity(0.6)))
+            }
             if room.isOut {
                 VStack(spacing: 6) {
                     Image(systemName: "arrow.up.forward")
@@ -190,6 +214,8 @@ struct PetRoomView: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .animation(.easeInOut(duration: 0.25), value: room.isOut)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: shelf.count)
+        .animation(.easeOut(duration: 0.15), value: dropTargeted)
     }
 }
 
@@ -208,5 +234,62 @@ struct SleepZ: View {
                 }
             }
         }
+    }
+}
+
+/// The tray's items lying in the room: small cards, the newest in front;
+/// drag one out to use it, the cross on hover takes it off the tray.
+private struct ShelfRow: View {
+    let items: [ShelfItem]
+    let tint: Color
+    let dragItem: (UUID) -> NSItemProvider?
+    let onRemove: (UUID) -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(items.suffix(4).reversed()) { item in
+                ShelfCard(item: item, dragItem: dragItem, onRemove: onRemove)
+            }
+            if items.count > 4 {
+                Text("+\(items.count - 4)")
+                    .font(NotchStyle.rounded(11, .semibold).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.7))
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.black.opacity(0.5)))
+            }
+        }
+    }
+}
+
+private struct ShelfCard: View {
+    let item: ShelfItem
+    let dragItem: (UUID) -> NSItemProvider?
+    let onRemove: (UUID) -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Image(nsImage: item.image)
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: 32, height: 32)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.85), lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.4), radius: 2, y: 1)
+            .overlay(alignment: .topTrailing) {
+                if hover {
+                    Button { onRemove(item.id) } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white, Color.black.opacity(0.7))
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: 5, y: -5)
+                }
+            }
+            .scaleEffect(hover ? 1.08 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hover)
+            .onHover { hover = $0 }
+            .help(item.name)
+            .onDrag { dragItem(item.id) ?? NSItemProvider() }
     }
 }

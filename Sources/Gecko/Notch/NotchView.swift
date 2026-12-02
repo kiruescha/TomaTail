@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import GeckoCore
 
 /// The three looks of the notch.
@@ -23,7 +24,10 @@ final class NotchModel: ObservableObject {
     @Published var layout: NotchLayout
     /// Increments on every peek, so the eyes blink in again.
     @Published var peekCount = 0
-    @Published var timer = PomodoroTimer()
+    /// A pet is climbing through the door: a virtual notch (no camera cutout
+    /// to hide it) is drawn at rest so the pet disappears under it.
+    @Published var doorOpen = false
+    @Published var timer = PomodoroTimer() { didSet { if persists, timer != oldValue { save() } } }
     /// The clock the views show (ticks once a second while the timer runs).
     @Published var now = Date()
     @Published var showsSettings = false
@@ -31,12 +35,45 @@ final class NotchModel: ObservableObject {
     @Published var bannerTitle = ""
     @Published var bannerPhase: PomodoroPhase = .focus
     /// Minutes before a pet out on the desktop goes home by itself (0: never).
-    @Published var homeDelay = 10
+    @Published var homeDelay = 10 { didSet { if persists { save() } } }
     let room: PetRoom
     /// The app hears about timer events and pet choices here.
     var onTimerEvents: (([PomodoroEvent]) -> Void)?
     /// The pet in the room was tapped.
     var onRoomTap: (() -> Void)?
+    /// The tray's items, shown in the room while the pet is at home with them.
+    @Published var shelf: [ShelfItem] = []
+    /// A file is being dragged over the open notch.
+    @Published var dropTargeted = false
+    /// Rendering stills (`--notch-gallery`): no AppKit-backed pieces.
+    var isPreview = false
+    /// The real notch keeps its timer and settings across launches.
+    private(set) var persists = false
+
+    private static let timerKey = "pomodoroTimer", delayKey = "homeDelayMinutes"
+
+    /// Loads the saved timer (a running one keeps counting toward its end
+    /// time, so a restart doesn't lose it) and settings, and saves changes.
+    func restore() {
+        let d = UserDefaults.standard
+        if let data = d.data(forKey: Self.timerKey), let t = try? JSONDecoder().decode(PomodoroTimer.self, from: data) {
+            timer = t
+        }
+        if d.object(forKey: Self.delayKey) != nil { homeDelay = d.integer(forKey: Self.delayKey) }
+        now = Date()
+        persists = true
+    }
+
+    private func save() {
+        let d = UserDefaults.standard
+        if let data = try? JSONEncoder().encode(timer) { d.set(data, forKey: Self.timerKey) }
+        d.set(homeDelay, forKey: Self.delayKey)
+    }
+    /// Something was dropped on the notch (read it from the drag pasteboard).
+    var onDrop: (() -> Bool)?
+    /// What a shelf item hands to the app it is dragged to.
+    var dragItem: ((UUID) -> NSItemProvider?)?
+    var onShelfRemove: ((UUID) -> Void)?
 
     /// The open panel (points), the notch included.
     static let openSize = CGSize(width: 640, height: 204)
@@ -170,7 +207,7 @@ struct NotchView: View {
         .shadow(color: .black.opacity(phase == .open ? 0.55 : 0), radius: 10, y: 3)
         // A real notch at rest is left alone (the shape would only add a
         // faint outline around the cutout); a virtual one isn't there at all.
-        .opacity(phase == .rest ? 0 : 1)
+        .opacity(phase == .rest && !(model.doorOpen && !model.layout.isHardware) ? 0 : 1)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(animation(for: phase), value: phase)
         .environment(\.colorScheme, .dark)
@@ -219,4 +256,11 @@ private struct PeekEyes: View {
         .frame(width: 6.5, height: 6.5)
         .shadow(color: Color(red: 1, green: 0.7, blue: 0.2).opacity(0.6), radius: 2)
     }
+}
+
+/// One thing on the tray, as the notch's shelf shows it.
+struct ShelfItem: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    let image: NSImage
 }

@@ -73,13 +73,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.onOpen = { [weak self] in self?.notchOpened() }
         notch.onTimer = { [weak self] events in self?.timerChanged(events) }
         notch.model.onRoomTap = { [weak self] in self?.roomTapped() }
+        // The tray and the notch: the shelf in the room, drops on the notch.
+        notch.isContentDrag = { [weak self] in self?.tray.isDraggingContent ?? false }
+        tray.onDragChange = { [weak self] dragging in self?.notch.contentDragChanged(dragging) }
+        tray.onItemsChange = { [weak self] in self?.refreshShelf() }
+        notch.model.onDrop = { [weak self] in
+            guard let self else { return false }
+            let added = self.tray.store.add(from: NSPasteboard(name: .drag))
+            if added > 0 { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
+            return added > 0
+        }
+        notch.model.dragItem = { [weak self] id in
+            guard let self, let item = self.tray.store.items.first(where: { $0.id == id }),
+                  let writer = self.tray.store.pasteboardWriter(for: item) else { return nil }
+            return NSItemProvider(object: writer as! NSItemProviderWriting)
+        }
+        notch.model.onShelfRemove = { [weak self] id in self?.tray.store.remove([id]) }
+        refreshShelf()
+        menu.timerPlayTitle = { [weak self] in
+            guard let t = self?.notch.model.timer else { return "Start Focus" }
+            return t.isRunning ? "Pause Timer" : t.isPaused ? "Resume Timer" : (t.phase == .focus ? "Start Focus" : "Start Break")
+        }
+        menu.timerIsIdle = { [weak self] in self?.notch.model.timer.isIdle ?? true }
+        menu.onTimerPlayPause = { [weak self] in self?.notch.model.playPause() }
+        menu.onTimerStop = { [weak self] in self?.notch.model.stop() }
+        menu.petIsHome = { [weak self] in self?.pet.homeTrip == .home }
+        menu.onHomeToggle = { [weak self] in
+            guard let self else { return }
+            self.send(self.pet.homeTrip == .home ? .comeOut : .goHome)
+        }
         notch.model.room.setActive(pet.kind)
         // Every launch starts with the pet climbing out of its home (not in
         // demos and self-tests, which script the pet themselves).
         if !NotchDemo.requested, !PanelDemo.requested, !HomeDemo.requested, !ReactionsDemo.requested, dragDemo == nil, trayDemo == nil, SelfTest.requestedDuration() == nil {
             pet.settleAtHome(door: notch.model.layout.door)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                MainActor.assumeIsolated { self?.send(.comeOut) }
+            let t = notch.model.timer
+            timerChanged([])  // the coordinator learns about a timer restored from the last run
+            if !(t.isRunning && t.phase == .focus) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                    MainActor.assumeIsolated { self?.send(.comeOut) }
+                }
             }
         }
         if NotchDemo.requested {
@@ -174,6 +207,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         reactionsDemo?.frame(dt: dt)
         let trayBusy = tray.frame(dt: dt, pet: pet, overlay: overlay, layerID: layers.first?.id)
         updateHome(dt: dt, cursor: cursor, trayBusy: trayBusy)
+        let doorway = pet.homeTrip.isInDoorway
+        if notch.model.doorOpen != doorway { notch.model.doorOpen = doorway }
         let demo = notchDemo != nil || dragDemo != nil || panelDemo != nil || homeDemo != nil || reactionsDemo != nil
         let activity = trayBusy || demo ? .active : pet.activity
         clock.setActivity(activity)
@@ -190,6 +225,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: Home in the notch
+
+    /// The notch's shelf shows what is on the tray.
+    private func refreshShelf() {
+        let store = tray.store
+        notch.model.shelf = store.items.map { item in
+            ShelfItem(id: item.id, name: item.name, image: store.thumbnail(for: item) { [weak self] in
+                MainActor.assumeIsolated { self?.refreshShelf() }
+            })
+        }
+    }
 
     private var door: Vec2 { notch.model.layout.door }
 

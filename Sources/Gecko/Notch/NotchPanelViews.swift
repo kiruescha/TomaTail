@@ -67,7 +67,8 @@ struct OpenPanel: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 } else {
                     HStack(alignment: .center, spacing: 16) {
-                        PetRoomView(room: room, tint: tint)
+                        PetRoomView(room: room, tint: tint, shelf: model.shelf, dropTargeted: model.dropTargeted,
+                                    dragItem: { model.dragItem?($0) }, onRemove: { model.onShelfRemove?($0) })
                             .onTapGesture { model.onRoomTap?() }
                         TimerSection(model: model)
                     }
@@ -79,6 +80,9 @@ struct OpenPanel: View {
         }
         .padding(.horizontal, model.radii(.open).top + 14)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: model.showsSettings)
+        // The whole open notch takes files: they go on the tray. (Not in
+        // rendered previews, which can't draw the drop target's AppKit view.)
+        .modifier(DropTarget(model: model))
     }
 
     /// Beside the camera: what is going on (left), tomatoes today and the
@@ -516,6 +520,21 @@ struct BannerView: View {
                     .lineLimit(1)
             }
             .frame(height: 30)
+        }
+    }
+}
+
+private struct DropTarget: ViewModifier {
+    @ObservedObject var model: NotchModel
+
+    func body(content: Content) -> some View {
+        if model.isPreview {
+            content
+        } else {
+            content.onDrop(of: [.fileURL, .url, .image, .plainText], isTargeted: Binding(
+                get: { model.dropTargeted }, set: { model.dropTargeted = $0 })) { _ in
+                model.onDrop?() ?? false
+            }
         }
     }
 }

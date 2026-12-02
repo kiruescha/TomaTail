@@ -80,6 +80,9 @@ final class NotchController {
         host.sizingOptions = []
         panel.contentView = host
         model.onTimerEvents = { [weak self] events in self?.timerEvents(events) }
+        if !CommandLine.arguments.contains(where: { $0.hasSuffix("-demo") || $0 == "--notch-gallery" || $0 == "--selftest" }) {
+            model.restore()
+        }
     }
 
     /// Something happened on the timer: the room's mood follows it (quiet
@@ -109,6 +112,13 @@ final class NotchController {
     func start() {
         relayout()
         panel.orderFrontRegardless()
+        // A timer restored from the last run: show it, and catch up on
+        // anything that ended while the app was closed.
+        if !model.timer.isIdle {
+            model.tick()
+            set(model.restingPhase)
+            updateClocks()
+        }
         guard monitors.isEmpty else { return }
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
@@ -162,6 +172,12 @@ final class NotchController {
         lastTime = now
         let hot = model.layout.hotZone.contains(p)
 
+        // A file carried to the notch: open straight away to take it.
+        if model.phase != .open, buttonDown, hot, isContentDrag() {
+            set(.open)
+            return
+        }
+
         switch model.phase {
         case .rest, .compact, .banner:
             guard hot, !buttonDown, speed < Self.flyBySpeed, openTimer == nil else {
@@ -205,6 +221,30 @@ final class NotchController {
             if model.layout.hotZone.contains(p) { set(.open) }
         case .open:
             if !model.shapeRect(.open).contains(p) { set(model.restingPhase) }
+        }
+    }
+
+    /// The app says whether a file (or anything the tray takes) is being
+    /// dragged: then the notch opens at once under it, to take the drop.
+    var isContentDrag: () -> Bool = { false }
+
+    private var dragTimer: Timer?
+
+    /// A drag of something the tray takes started or ended: while it lasts,
+    /// the pointer is followed on a timer too (mouse events can be sparse
+    /// during a drag session), and the notch closes again if it isn't dropped.
+    func contentDragChanged(_ dragging: Bool) {
+        dragTimer?.invalidate()
+        dragTimer = nil
+        if dragging {
+            let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pointerMoved() }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            dragTimer = t
+        } else {
+            model.dropTargeted = false
+            if model.phase == .open, !model.shapeRect(.open).contains(pointer) { set(model.restingPhase) }
         }
     }
 
