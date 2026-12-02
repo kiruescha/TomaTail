@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notchDemo: NotchDemo?
     private var panelDemo: PanelDemo?
     private var homeDemo: HomeDemo?
+    private var reactionsDemo: ReactionsDemo?
     private let dragDemo = DragDemo.requested ? DragDemo() : nil
     private var currentScreenID: CGDirectDisplayID?
     /// When the pet goes home into the notch and comes out.
@@ -75,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.model.room.setActive(pet.kind)
         // Every launch starts with the pet climbing out of its home (not in
         // demos and self-tests, which script the pet themselves).
-        if !NotchDemo.requested, !PanelDemo.requested, !HomeDemo.requested, dragDemo == nil, trayDemo == nil, SelfTest.requestedDuration() == nil {
+        if !NotchDemo.requested, !PanelDemo.requested, !HomeDemo.requested, !ReactionsDemo.requested, dragDemo == nil, trayDemo == nil, SelfTest.requestedDuration() == nil {
             pet.settleAtHome(door: notch.model.layout.door)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 MainActor.assumeIsolated { self?.send(.comeOut) }
@@ -85,6 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notchDemo = NotchDemo(notch: notch)
         } else if PanelDemo.requested {
             panelDemo = PanelDemo(notch: notch)
+        } else if ReactionsDemo.requested {
+            pet.settleAtHome(door: notch.model.layout.door)
+            reactionsDemo = ReactionsDemo(notch: notch)
         } else if HomeDemo.requested {
             pet.settleAtHome(door: notch.model.layout.door)
             homeDemo = HomeDemo(notch: notch) { [weak self] in self?.send(.comeOut) }
@@ -144,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ?? cursorTracker.sample(dt: dt, gecko: pet.focus, screens: screens)
         selfTest?.syntheticWindows(dt: dt, screens: screens)
         var scene: DesktopScene?
-        if settings.interactsWithWindows && dragDemo == nil && homeDemo == nil {
+        if settings.interactsWithWindows && dragDemo == nil && homeDemo == nil && reactionsDemo == nil {
             let down = NSEvent.pressedMouseButtons & 1 != 0
             let riding = gecko?.simulation.surface ?? (pet as? SpiderPet)?.homeSurface ?? .desktop
             scene = windowTracker.update(dt: dt, riding: riding, mouseDown: down || selfTest?.dragging == true,
@@ -167,9 +171,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notchDemo?.frame(dt: dt)
         panelDemo?.frame(dt: dt)
         homeDemo?.frame(dt: dt)
+        reactionsDemo?.frame(dt: dt)
         let trayBusy = tray.frame(dt: dt, pet: pet, overlay: overlay, layerID: layers.first?.id)
         updateHome(dt: dt, cursor: cursor, trayBusy: trayBusy)
-        let demo = notchDemo != nil || dragDemo != nil || panelDemo != nil || homeDemo != nil
+        let demo = notchDemo != nil || dragDemo != nil || panelDemo != nil || homeDemo != nil || reactionsDemo != nil
         let activity = trayBusy || demo ? .active : pet.activity
         clock.setActivity(activity)
         followPetWithClock()
@@ -206,7 +211,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         homeDemo?.frame(dt: dt)
-        let demo = notchDemo != nil || dragDemo != nil || panelDemo != nil || homeDemo != nil
+        reactionsDemo?.frame(dt: dt)
+        let demo = notchDemo != nil || dragDemo != nil || panelDemo != nil || homeDemo != nil || reactionsDemo != nil
         if !demo, selfTest == nil {
             clock.stop()
             currentScreenID = nil
@@ -242,21 +248,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let cmd = home.tappedInRoom(trip: pet.homeTrip) { send(cmd) }
     }
 
+    /// A pomodoro just finished: the pet comes out with a happy lap.
+    private var celebrateNext = false
+
     private func timerChanged(_ events: [PomodoroEvent]) {
+        if events.contains(.finished(.focus)) { celebrateNext = true }
         let t = notch.model.timer
-        if let cmd = home.timer(events, phase: t.phase, running: t.isRunning, trip: pet.homeTrip) { send(cmd) }
+        let cmd = home.timer(events, phase: t.phase, running: t.isRunning, trip: pet.homeTrip)
+        if let cmd { send(cmd) }
+        celebrateNext = false
     }
 
     private func send(_ cmd: HomeCoordinator.Command) {
         switch cmd {
         case .goHome:
             pet.goHome(door: door)
+        case .peek:
+            guard settings.isVisible, pet.homeTrip == .home else { return }
+            notch.model.room.isOut = true
+            pet.peek(door: door)
+            homeWasDrawn = false
+            currentScreenID = nil
+            frame(0)
         case .comeOut:
             guard settings.isVisible else { return }
             notch.model.room.isOut = true
             tray.setVisible(true)
             let open = notch.model.phase == .open
-            pet.comeOut(door: door, clearance: open ? Double(NotchModel.openSize.height) - Double(notch.model.notchSize.height) : 0)
+            pet.comeOut(door: door, clearance: open ? Double(NotchModel.openSize.height) - Double(notch.model.notchSize.height) : 0,
+                        celebrating: celebrateNext)
+            celebrateNext = false
             homeWasDrawn = false
             currentScreenID = nil
             frame(0)  // restarts the clock
@@ -272,7 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switchPet(to: kind)
             pet.settleAtHome(door: door)
             send(.comeOut)
-        case .none, .toDoor, .entering, .leaving:
+        case .none, .toDoor, .entering, .leaving, .peeking:
             if pet.goHome(door: door) {
                 pendingPet = kind
             } else {
@@ -299,7 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // once, when it is first chosen (never during a self-test).
         if pet.kind == .chameleon, selfTest == nil, SelfTest.requestedDuration() == nil { ColourSampler.requestAccess() }
         pet.configure(length: settings.size.length, speedMultiplier: settings.speed.multiplier)
-        pet.followsCursor = new.followsCursor && notchDemo == nil && dragDemo == nil && panelDemo == nil && !HomeDemo.requested
+        pet.followsCursor = new.followsCursor && notchDemo == nil && dragDemo == nil && panelDemo == nil && !HomeDemo.requested && !ReactionsDemo.requested
         overlay.setVisible(new.isVisible)
         tray.setVisible(new.isVisible)
         if new.isVisible {

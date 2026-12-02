@@ -491,3 +491,31 @@ struct Segments: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: selected)
     }
 }
+
+// MARK: Banner (a phase just ended)
+
+/// The notch pops down with one line under the camera: a tomato for a
+/// finished focus, a leaf-green dot for the end of a break.
+struct BannerView: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        let tint = NotchStyle.tint(model.bannerPhase)
+        VStack(spacing: 0) {
+            Color.clear.frame(height: model.notchSize.height)
+            HStack(spacing: 8) {
+                if model.bannerPhase == .focus {
+                    TomatoGlyph().frame(width: 15, height: 15)
+                        .symbolEffect(.bounce, value: model.bannerTitle)
+                } else {
+                    Circle().fill(tint).frame(width: 8, height: 8)
+                }
+                Text(model.bannerTitle)
+                    .font(NotchStyle.rounded(13.5, .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .frame(height: 30)
+        }
+    }
+}

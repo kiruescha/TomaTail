@@ -62,8 +62,9 @@ public final class GeckoPet: Pet {
 
     public var homeTrip: HomeTrip { simulation.homeTrip }
     public func goHome(door: Vec2) -> Bool { simulation.goHome(door: door); return true }
-    public func comeOut(door: Vec2, clearance: Double) { simulation.comeOut(door: door, clearance: clearance) }
+    public func comeOut(door: Vec2, clearance: Double, celebrating: Bool) { simulation.comeOut(door: door, clearance: clearance, celebrating: celebrating) }
     public func settleAtHome(door: Vec2) { simulation.settleAtHome(door: door) }
+    public func peek(door: Vec2) { simulation.peek(door: door) }
 
     @discardableResult
     public func attend(to point: Vec2?) -> Bool {

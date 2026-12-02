@@ -126,6 +126,11 @@ public final class GeckoSimulation {
     private var tripTime = 0.0
     /// Out of the door but still walking to its first spot on the desktop.
     private var steppingOut = false
+    /// Peeking: 0 head coming out, 1 looking about, 2 ducking back in.
+    private var peekPhase = 0
+    /// A happy little lap to run once it is out (a finished pomodoro).
+    private var lap: [Vec2] = []
+    private var celebrates = false
     /// The desktop without the way into the notch (restored after a trip).
     private var desktopWorld: World?
 
@@ -297,8 +302,9 @@ public final class GeckoSimulation {
     /// has a look around. `homeTrip` goes `.leaving` → `.none`.
     /// `clearance`: how far below the door something covers the screen (the
     /// open notch panel), so it walks out from under it before stopping.
-    public func comeOut(door: Vec2, clearance: Double = 0) {
+    public func comeOut(door: Vec2, clearance: Double = 0, celebrating: Bool = false) {
         guard homeTrip == .home || homeTrip == .none else { return }
+        celebrates = celebrating
         let L = settings.length
         self.door = door
         tripTime = 0
@@ -309,6 +315,23 @@ public final class GeckoSimulation {
         homeTrip = .leaving
         let out = door - Vec2(rng.range(-0.7, 0.7) * L, clearance + rng.range(1.9, 2.6) * L)
         behaviour.travel(to: world.nearestValidPoint(to: out, margin: 0.6 * L), run: false, context: context(), rng: &rng)
+        stateChanged()
+    }
+
+    /// From home: pokes its head out under the notch, looks about for a few
+    /// seconds, and ducks back in (`homeTrip` `.peeking` → `.home`).
+    public func peek(door: Vec2) {
+        guard homeTrip == .home else { return }
+        let L = settings.length
+        self.door = door
+        tripTime = 0
+        peekPhase = 0
+        openCorridor()
+        locomotion.heading = -.pi / 2 + rng.range(-0.15, 0.15)
+        surfaces.reset()
+        place(at: door + Vec2(rng.range(-0.1, 0.1) * L, 0.55 * L))
+        homeTrip = .peeking
+        behaviour.travel(to: door - Vec2(0, 0.5 * L), run: false, context: context(), rng: &rng)
         stateChanged()
     }
 
@@ -324,8 +347,31 @@ public final class GeckoSimulation {
             // Through the door; on to its spot, then a look around the place.
             if behaviour.target == nil || behaviour.state == .grip || locomotion.speed < 0.05 * settings.length {
                 steppingOut = false
-                behaviour.arrived()
-                behaviour.force(.look, context: context(), rng: &rng)
+                if celebrates {
+                    // A quick happy lap: a small circle at a run.
+                    celebrates = false
+                    let L = settings.length, c = locomotion.position, a0 = locomotion.heading
+                    let side = rng.sign(), r = 0.7 * L
+                    // A circle beside where it stands, starting and ending there.
+                    let centre = c + Vec2.fromAngle(a0 + side * .pi / 2) * r
+                    let start = a0 - side * .pi / 2
+                    lap = (1...5).map { i in
+                        world.nearestValidPoint(to: centre + Vec2.fromAngle(start + side * Double(i) * 1.25) * r, margin: 0.6 * L)
+                    }
+                } else {
+                    behaviour.arrived()
+                    behaviour.force(.look, context: context(), rng: &rng)
+                    stateChanged()
+                }
+            }
+            return
+        }
+        if !lap.isEmpty, homeTrip == .none {
+            if behaviour.target == nil || locomotion.position.distance(to: behaviour.target!) < 0.3 * settings.length
+                || behaviour.state == .grip {
+                let next = lap.removeFirst()
+                behaviour.travel(to: next, run: true, context: context(), rng: &rng)
+                if lap.isEmpty { steppingOut = true }  // after the last point: a look around
                 stateChanged()
             }
             return
@@ -362,6 +408,32 @@ public final class GeckoSimulation {
                 homeTrip = .none
                 closeCorridor()
                 steppingOut = true
+            }
+        case .peeking:
+            switch peekPhase {
+            case 0:
+                if locomotion.position.y < door.y - 0.32 * L || behaviour.target == nil || tripTime > 3 {
+                    peekPhase = 1
+                    tripTime = 0
+                    locomotion.halt()
+                    behaviour.arrived()
+                    behaviour.forceRest(6, context: context(), rng: &rng)
+                    stateChanged()
+                }
+            case 1:
+                // Stays put and glances about (the head only: no turning round
+                // in the narrow doorway).
+                if behaviour.state != .idle { behaviour.forceRest(6, context: context(), rng: &rng) }
+                if tripTime > 5 { peekPhase = 2; tripTime = 0; locomotion.halt() }
+            default:
+                // Ducks back in: a quick slide back up out of sight.
+                if behaviour.state != .idle { behaviour.forceRest(5, context: context(), rng: &rng) }
+                carry(by: Vec2(0, min(1, tripTime / 0.15) * 1.7 * L * dt))
+                if (bodyPoints.map(\.y).min() ?? 0) > door.y + 0.18 * L || tripTime > 3 {
+                    homeTrip = .home
+                    closeCorridor()
+                    locomotion.halt()
+                }
             }
         case .none, .home:
             break
@@ -877,6 +949,10 @@ public enum HomeTrip: Equatable, Sendable {
     /// Coming out of the notch onto the desktop.
     case leaving
 
+    /// Poking its head out under the notch for a moment (the last minute of
+    /// a focus), then ducking back in.
+    case peeking
+
     /// Climbing through the door (drawn above the menu bar, under the notch).
-    public var isInDoorway: Bool { self == .entering || self == .leaving }
+    public var isInDoorway: Bool { self == .entering || self == .leaving || self == .peeking }
 }

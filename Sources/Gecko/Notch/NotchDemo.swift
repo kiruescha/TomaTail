@@ -356,3 +356,54 @@ final class HomeDemo {
         return Vec2.lerp(a.p, b.p, GMath.easeInOut(GMath.clamp((t - a.t) / (b.t - a.t), 0, 1)))
     }
 }
+
+/// `Gecko --reactions-demo`: the pet reacts to the timer, for a recording.
+/// It is at home in a focus; in the last minute it peeks out under the
+/// notch and ducks back in; then the pomodoro finishes: a sound, the notch
+/// pops down with the news, and the pet comes out with a happy lap.
+@MainActor
+final class ReactionsDemo {
+    static var requested: Bool { CommandLine.arguments.contains("--reactions-demo") }
+
+    private let notch: NotchController
+    private var backdrop: DemoBackdrop?
+    private var time = 0.0
+    private var actions: [(t: Double, run: () -> Void)] = []
+    private var next = 0
+
+    init(notch: NotchController) {
+        self.notch = notch
+        let m = notch.model
+        let l = m.layout
+        backdrop = DemoBackdrop(area: l.screen, screen: l.screen, level: NSWindow.Level(rawValue: 2))
+        actions = [
+            (0.5, {
+                // A 95-minute... no: a 95-second focus, 33 s in (the last minute comes in about 2 s).
+                m.timer.settings.focus = 95
+                let now = Date()
+                let events = m.timer.start(at: now.addingTimeInterval(-33))
+                m.now = now
+                m.onTimerEvents?(events)
+            }),
+            (11.0, {
+                // Skip ahead: the same focus, 1.5 s before its end (a short
+                // one this time, so the last-minute peek doesn't come again).
+                _ = m.timer.stop()
+                m.timer.settings.focus = 80
+                let now = Date()
+                _ = m.timer.start(at: now.addingTimeInterval(-78.5))
+                m.now = now
+                m.onTimerEvents?([])
+            }),
+        ]
+    }
+
+    func frame(dt: Double) {
+        time += dt
+        while next < actions.count, time >= actions[next].t {
+            next += 1
+            actions[next - 1].run()
+        }
+        if time > 24 { backdrop?.hide() }
+    }
+}

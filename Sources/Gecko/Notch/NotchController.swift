@@ -89,6 +89,10 @@ final class NotchController {
         model.room.mood = t.phase == .focus && t.isRunning ? .quiet : .awake
         model.room.lamp = NotchStyle.lampColour(t.phase)
         updateClocks()
+        for e in events {
+            if case .finished(let p) = e { phaseFinished(p) }
+        }
+        if model.phase == .rest || model.phase == .compact, model.phase != model.restingPhase { set(model.restingPhase) }
         onTimer?(events)
     }
 
@@ -159,7 +163,7 @@ final class NotchController {
         let hot = model.layout.hotZone.contains(p)
 
         switch model.phase {
-        case .rest, .compact:
+        case .rest, .compact, .banner:
             guard hot, !buttonDown, speed < Self.flyBySpeed, openTimer == nil else {
                 if !hot { cancel(&openTimer) }
                 return
@@ -168,9 +172,10 @@ final class NotchController {
             if !ignoresFullScreen, Self.fullScreenApp(on: model.layout.screen) { return }
             // At rest it peeks first; showing the timer it just opens after the pause.
             if model.phase == .rest { set(.peek) }
+            if model.phase == .banner { cancel(&bannerTimer) }
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             schedule(&openTimer, after: Self.openDelay) { [weak self] in
-                guard let self, self.model.phase == .peek || self.model.phase == .compact else { return }
+                guard let self, [.peek, .compact, .banner].contains(self.model.phase) else { return }
                 self.openTimer = nil
                 let still = self.model.layout.hotZone.contains(self.pointer)
                 if still { self.set(.open) } else { self.set(self.model.restingPhase) }
@@ -196,7 +201,7 @@ final class NotchController {
     private func clicked() {
         let p = pointer
         switch model.phase {
-        case .rest, .peek, .compact:
+        case .rest, .peek, .compact, .banner:
             if model.layout.hotZone.contains(p) { set(.open) }
         case .open:
             if !model.shapeRect(.open).contains(p) { set(model.restingPhase) }
@@ -241,6 +246,30 @@ final class NotchController {
         panel.ignoresMouseEvents = !(phase == .open && model.shapeRect(.open).contains(pointer))
         onPhaseChange?(phase)
         if phase == .open { onOpen?() }
+    }
+
+    // MARK: End of a phase
+
+    private var bannerTimer: DispatchWorkItem?
+
+    /// A phase ended: a soft sound, and the notch pops down with the news
+    /// for a few seconds (unless it is open already).
+    private func phaseFinished(_ p: PomodoroPhase) {
+        let t = model.timer
+        if t.settings.sound { NSSound(named: p == .focus ? "Glass" : "Pop")?.play() }
+        guard model.phase != .open else { return }
+        if p == .focus {
+            let next = t.phase
+            model.bannerTitle = "Помидор готов · \(NotchStyle.name(next).lowercased()) \(Int(t.settings.duration(of: next) / 60)) мин"
+        } else {
+            model.bannerTitle = "Перерыв окончен · пора за дело"
+        }
+        model.bannerPhase = p
+        set(.banner)
+        schedule(&bannerTimer, after: 3.6) { [weak self] in
+            guard let self, self.model.phase == .banner else { return }
+            self.set(self.model.restingPhase)
+        }
     }
 
     // MARK: Clocks

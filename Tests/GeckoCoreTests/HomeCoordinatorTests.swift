@@ -44,6 +44,13 @@ final class HomeCoordinatorTests: XCTestCase {
         XCTAssertEqual(t, HomeCoordinator.focusVisit, accuracy: 1)
     }
 
+    func testPeeksInTheLastMinuteOfFocus() {
+        var h = HomeCoordinator()
+        _ = h.timer([.started(.focus)], phase: .focus, running: true, trip: .none)
+        XCTAssertEqual(h.timer([.lastMinute(.focus)], phase: .focus, running: true, trip: .home), .peek)
+        XCTAssertNil(h.timer([.lastMinute(.focus)], phase: .focus, running: true, trip: .none))
+    }
+
     func testStopLeavesItWhereItIs() {
         var h = HomeCoordinator()
         XCTAssertNil(h.timer([.stopped], phase: .focus, running: false, trip: .home))

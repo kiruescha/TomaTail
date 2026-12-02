@@ -11,6 +11,9 @@ enum NotchPhase: Equatable {
     case open
     /// Closed while the timer runs: a ring and the time beside the camera.
     case compact
+    /// A phase just ended: the notch pops down for a moment with a line of
+    /// news (like an alert on the Dynamic Island).
+    case banner
 }
 
 /// What the notch view shows. Owned by `NotchController`.
@@ -24,6 +27,9 @@ final class NotchModel: ObservableObject {
     /// The clock the views show (ticks once a second while the timer runs).
     @Published var now = Date()
     @Published var showsSettings = false
+    /// The news shown by `.banner`.
+    @Published var bannerTitle = ""
+    @Published var bannerPhase: PomodoroPhase = .focus
     /// Minutes before a pet out on the desktop goes home by itself (0: never).
     @Published var homeDelay = 10
     let room: PetRoom
@@ -92,6 +98,7 @@ final class NotchModel: ObservableObject {
         case .peek: return CGSize(width: notchSize.width + 2 * r.top + 2 * Self.peekEar, height: notchSize.height + 3)
         case .open: return Self.openSize
         case .compact: return CGSize(width: notchSize.width + 2 * r.top + 2 * Self.compactEar, height: notchSize.height)
+        case .banner: return CGSize(width: max(notchSize.width + 2 * r.top + 2 * Self.compactEar, 360), height: notchSize.height + 34)
         }
     }
 
@@ -102,6 +109,7 @@ final class NotchModel: ObservableObject {
         case .rest, .compact: (6, 14)
         case .peek: (7, 15)
         case .open: (19, 24)
+        case .banner: (12, 20)
         }
     }
 
@@ -126,6 +134,7 @@ struct NotchView: View {
     static let openSpring = Animation.spring(response: 0.42, dampingFraction: 0.8)
     static let closeSpring = Animation.spring(response: 0.45, dampingFraction: 1.0)
     static let peekSpring = Animation.spring(response: 0.3, dampingFraction: 0.62)
+    static let bannerSpring = Animation.spring(response: 0.4, dampingFraction: 0.68)
 
     var body: some View {
         let phase = model.phase
@@ -144,6 +153,11 @@ struct NotchView: View {
                     .padding(.horizontal, r.top)
                     .frame(width: size.width, height: size.height, alignment: .top)
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
+            if phase == .banner {
+                BannerView(model: model)
+                    .frame(width: size.width, height: size.height, alignment: .top)
+                    .transition(.notchContent)
             }
             if phase == .open {
                 OpenPanel(model: model, room: model.room)
@@ -166,6 +180,7 @@ struct NotchView: View {
         switch phase {
         case .open: Self.openSpring
         case .peek: Self.peekSpring
+        case .banner: Self.bannerSpring
         case .rest, .compact: Self.closeSpring
         }
     }

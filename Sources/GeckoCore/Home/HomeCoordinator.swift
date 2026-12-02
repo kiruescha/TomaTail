@@ -15,6 +15,8 @@ public struct HomeCoordinator: Sendable {
     public enum Command: Equatable, Sendable {
         case goHome
         case comeOut
+        /// Poke its head out of the notch for a moment.
+        case peek
     }
 
     /// Seconds without attention before it goes home (nil: never).
@@ -69,6 +71,8 @@ public struct HomeCoordinator: Sendable {
                 return out ? nil : .comeOut
             case .finished(let p) where p.isBreak:
                 return out ? .goHome : nil
+            case .lastMinute(.focus):
+                return trip == .home ? .peek : nil
             default:
                 continue
             }

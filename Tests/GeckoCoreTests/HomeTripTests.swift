@@ -53,6 +53,24 @@ final class HomeTripTests: XCTestCase {
         }
     }
 
+    func testPeeksOutAndDucksBackIn() {
+        let sim = GeckoSimulation(settings: .init(length: 110), world: World(areas: [desk]), start: Vec2(700, 400), seed: 8)
+        sim.settleAtHome(door: door)
+        sim.peek(door: door)
+        XCTAssertEqual(sim.homeTrip, .peeking)
+        var lowest = Double.infinity, t = 0.0
+        while sim.homeTrip == .peeking, t < 15 {
+            sim.step(dt: dt)
+            lowest = min(lowest, sim.pose().body[0].point.y)
+            t += dt
+        }
+        XCTAssertEqual(sim.homeTrip, .home)
+        XCTAssertLessThan(lowest, door.y - 30, "the head never came out")
+        XCTAssertGreaterThan(lowest, door.y - 75, "came too far out")
+        XCTAssertGreaterThan(t, 5)
+        XCTAssertLessThan(t, 10)
+    }
+
     func testChangingItsMindOnTheWayOut() {
         let sim = GeckoSimulation(settings: .init(length: 110), world: World(areas: [desk]), start: Vec2(700, 400), seed: 5)
         sim.settleAtHome(door: door)

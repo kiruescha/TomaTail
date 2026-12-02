@@ -122,10 +122,13 @@ public protocol Pet: AnyObject {
     @discardableResult
     func goHome(door: Vec2) -> Bool
     /// Climbs out of the notch at `door` onto the desktop, walking clear of
-    /// `clearance` points below it (the open notch panel) before it stops.
-    func comeOut(door: Vec2, clearance: Double)
+    /// `clearance` points below it (the open notch panel) before it stops;
+    /// `celebrating`: then a happy lap (a pomodoro is done).
+    func comeOut(door: Vec2, clearance: Double, celebrating: Bool)
     /// Starts at home (no trip).
     func settleAtHome(door: Vec2)
+    /// From home: pokes its head out under the notch for a moment.
+    func peek(door: Vec2)
 }
 
 public extension Pet {
@@ -135,6 +138,7 @@ public extension Pet {
     var homeTrip: HomeTrip { .none }
     @discardableResult
     func goHome(door: Vec2) -> Bool { false }
-    func comeOut(door: Vec2, clearance: Double) {}
+    func comeOut(door: Vec2, clearance: Double, celebrating: Bool) {}
     func settleAtHome(door: Vec2) {}
+    func peek(door: Vec2) {}
 }
