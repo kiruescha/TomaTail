@@ -26,24 +26,22 @@ enum NotchGallery {
         let now = Date()
         let shots: [Shot] = [
             Shot(name: "1-open-ready", phase: .open) { m in
-                m.room.outside = .gecko
             },
             Shot(name: "2-open-focus", phase: .open) { m in
                 playRounds(m, 1, now: now)
                 _ = m.timer.start(at: now.addingTimeInterval(-(6 * 60 + 18)))
-                m.room.outside = nil
                 m.room.mood = .quiet
-                m.room.nap(.gecko)
+                m.room.nap()
             },
             Shot(name: "3-open-break", phase: .open) { m in
                 playRounds(m, 1, now: now)
                 breakRunning(m, ago: 108, now: now)
-                m.room.outside = .gecko
+                m.room.isOut = true
             },
             Shot(name: "4-open-paused", phase: .open) { m in
                 _ = m.timer.start(at: now.addingTimeInterval(-(11 * 60 + 5)))
                 m.timer.pause(at: now)
-                m.room.outside = .chameleon
+                m.room.setActive(.chameleon)
             },
             Shot(name: "5-settings", phase: .open) { m in
                 m.showsSettings = true

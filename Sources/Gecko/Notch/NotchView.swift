@@ -29,7 +29,6 @@ final class NotchModel: ObservableObject {
     let room: PetRoom
     /// The app hears about timer events and pet choices here.
     var onTimerEvents: (([PomodoroEvent]) -> Void)?
-    var onChoosePet: ((PetKind) -> Void)?
 
     /// The open panel (points), the notch included.
     static let openSize = CGSize(width: 640, height: 204)
@@ -79,11 +78,6 @@ final class NotchModel: ObservableObject {
         if !events.isEmpty { onTimerEvents?(events) }
     }
 
-    /// A pet chip in the room was tapped: that pet goes out.
-    func choose(_ kind: PetKind) {
-        guard kind != room.outside else { return }
-        onChoosePet?(kind)
-    }
 
     var notchSize: CGSize { CGSize(width: layout.notch.width, height: layout.notch.height) }
 

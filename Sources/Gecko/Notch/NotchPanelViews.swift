@@ -58,7 +58,7 @@ struct OpenPanel: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 } else {
                     HStack(alignment: .center, spacing: 16) {
-                        PetRoomView(room: room, tint: tint) { model.choose($0) }
+                        PetRoomView(room: room, tint: tint)
                         TimerSection(model: model)
                     }
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))

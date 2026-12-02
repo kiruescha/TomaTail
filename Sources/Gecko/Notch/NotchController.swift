@@ -76,8 +76,6 @@ final class NotchController {
         host.sizingOptions = []
         panel.contentView = host
         model.onTimerEvents = { [weak self] events in self?.timerEvents(events) }
-        model.onChoosePet = { [weak self] kind in self?.model.room.outside = kind }
-        model.room.outside = .gecko
     }
 
     /// Something happened on the timer: the room's mood follows it (quiet

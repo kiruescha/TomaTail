@@ -10,18 +10,11 @@ import GeckoRender
 @MainActor
 final class PetRoom: ObservableObject {
     enum Mood: Equatable {
-        /// Their own life: wandering, resting, looking about.
+        /// Its own life: wandering, resting, looking about.
         case awake
-        /// Focus: everyone is home, getting on with their own things
-        /// quietly (the lamp is low, they move slower, naps come easier).
+        /// Focus: home, getting on with its own things quietly (the lamp is
+        /// low, it moves slower, naps come easier).
         case quiet
-    }
-
-    struct Resident: Identifiable {
-        let kind: PetKind
-        let pet: Pet
-        var id: PetKind { kind }
-        var name: String { PetRoom.name(of: kind) }
     }
 
     nonisolated static func name(of kind: PetKind) -> String {
@@ -34,92 +27,103 @@ final class PetRoom: ObservableObject {
 
     /// Room size in points.
     let size: CGSize
-    private(set) var residents: [Resident] = []
-    /// The pet out on the desktop (not drawn in the room).
-    @Published var outside: PetKind?
-    @Published var mood: Mood = .awake { didSet { if mood != oldValue { settleMood() } } }
-    /// Pets asleep right now (a "z" floats over them).
-    @Published private(set) var sleeping: Set<PetKind> = []
-    /// The latest drawing of the room, and where each pet's head is (SwiftUI
+    /// The pet you chose: the only one shown, as it looks on the desktop.
+    @Published private(set) var active: PetKind
+    /// True while it is out on the desktop (the room is empty then).
+    @Published var isOut = false
+    @Published var mood: Mood = .awake { didSet { if mood != oldValue { applySpeed() } } }
+    /// The latest drawing of the room, and where the pet's head is (SwiftUI
     /// coordinates, y down) for the sleeping "z".
     @Published private(set) var image: CGImage?
-    @Published private(set) var heads: [PetKind: CGPoint] = [:]
+    @Published private(set) var head: CGPoint?
+    @Published private(set) var isSleeping = false
 
-    /// The room's own colour, which the chameleon takes on (a little).
-    static let floor = RGBA(0.16, 0.12, 0.08)
+    /// The pet is simulated at its real size (the same body, legs and
+    /// markings as on the desktop) and drawn scaled down to this length.
+    static let shownLength = 64.0
+    private let realLength: Double
+    private var pet: Pet
+    private let seed: UInt64
 
-    /// Pet size in the room (body length, points).
-    static let petLength = 60.0
-
-    init(size: CGSize, kinds: [PetKind] = PetKind.available, seed: UInt64 = 1) {
+    init(size: CGSize, active: PetKind = .gecko, realLength: Double = 110, seed: UInt64 = 1) {
         self.size = size
-        let area = Rect(x: 0, y: 0, width: Double(size.width), height: Double(size.height))
-        let world = World(areas: [area.insetBy(4)])
-        for (i, kind) in kinds.enumerated() {
-            let start = Vec2(area.width * (0.3 + 0.4 * Double(i % 2)), area.height * (0.45 + 0.1 * Double(i % 3)))
-            let sim = GeckoSimulation(settings: .init(length: Self.petLength, speedMultiplier: 0.7), world: world,
-                                      start: start, heading: i % 2 == 0 ? 0.4 : 2.6, seed: seed &+ UInt64(i * 97))
-            let pet: Pet = kind == .chameleon ? ChameleonPet(simulation: sim, seed: seed &+ UInt64(i * 31)) : GeckoPet(simulation: sim)
-            pet.followsCursor = false
-            residents.append(Resident(kind: kind, pet: pet))
-        }
+        self.active = active
+        self.realLength = realLength
+        self.seed = seed
+        pet = Self.makePet(active, size: size, realLength: realLength, seed: seed)
     }
 
-    var inside: [Resident] { residents.filter { $0.kind != outside } }
+    var name: String { Self.name(of: active) }
+    private var scale: Double { Self.shownLength / realLength }
 
-    /// Advances everyone at home by `dt` and redraws the room.
+    /// The room in the pet's own (real-size) coordinates.
+    private static func world(_ size: CGSize, realLength: Double) -> Rect {
+        let k = shownLength / realLength
+        return Rect(x: 0, y: 0, width: Double(size.width) / k, height: Double(size.height) / k)
+    }
+
+    private static func makePet(_ kind: PetKind, size: CGSize, realLength: Double, seed: UInt64) -> Pet {
+        let area = world(size, realLength: realLength)
+        let sim = GeckoSimulation(settings: .init(length: realLength, speedMultiplier: 0.7),
+                                  world: World(areas: [area.insetBy(6)]), start: area.center, heading: 0.5, seed: seed)
+        let pet: Pet = kind == .chameleon ? ChameleonPet(simulation: sim, seed: seed) : GeckoPet(simulation: sim)
+        pet.followsCursor = false
+        return pet
+    }
+
+    /// The user switched pets: the room now holds the new one.
+    func setActive(_ kind: PetKind) {
+        guard kind != active else { return }
+        active = kind
+        pet = Self.makePet(kind, size: size, realLength: realLength, seed: seed)
+        applySpeed()
+        render()
+    }
+
+    /// Advances the pet (when it is home) by `dt` and redraws the room.
     func step(dt: Double) {
-        let area = Rect(x: 0, y: 0, width: Double(size.width), height: Double(size.height))
-        for r in inside {
-            r.pet.update(dt: dt, context: PetContext(displays: [area.insetBy(4)], background: Self.floor))
-        }
+        if !isOut { update(dt) }
         render()
     }
 
     /// Runs the room for a while without drawing (so a still looks settled).
     func settle(seconds: Double) {
         var t = 0.0
-        while t < seconds {
-            for r in inside {
-                r.pet.update(dt: 1.0 / 30, context: PetContext(displays: [Rect(x: 4, y: 4, width: Double(size.width) - 8, height: Double(size.height) - 8)],
-                                                               background: Self.floor))
-            }
-            t += 1.0 / 30
-        }
+        while t < seconds { update(1.0 / 30); t += 1.0 / 30 }
         render()
     }
 
-    private func settleMood() {
-        for r in residents {
-            r.pet.configure(length: Self.petLength, speedMultiplier: mood == .quiet ? 0.45 : 0.7)
-        }
+    /// Puts the pet to sleep now (previews, and the odd nap during focus).
+    func nap() { (pet as? SimulatedPet)?.simulation.force(.sleep) }
+
+    private func update(_ dt: Double) {
+        // No background colour: the chameleon keeps its own colours here.
+        pet.update(dt: dt, context: PetContext(displays: [Self.world(size, realLength: realLength).insetBy(6)]))
     }
 
-    /// Puts a pet to sleep now (previews, and the odd nap during focus).
-    func nap(_ kind: PetKind) {
-        (residents.first { $0.kind == kind }?.pet as? SimulatedPet)?.simulation.force(.sleep)
+    private func applySpeed() {
+        pet.configure(length: realLength, speedMultiplier: mood == .quiet ? 0.45 : 0.7)
     }
 
     private func render() {
-        let scale = 2.0
-        let w = Int(size.width * scale), h = Int(size.height * scale)
+        let px = 2.0
+        let w = Int(size.width * px), h = Int(size.height * px)
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.setShouldAntialias(true)
-        var heads: [PetKind: CGPoint] = [:]
-        var sleeping: Set<PetKind> = []
-        // Lower pets first, so the one nearer the bottom is in front.
-        for r in inside.sorted(by: { $0.pet.focus.y > $1.pet.focus.y }) {
-            for layer in r.pet.layers.reversed() { layer.paint(CGCanvas(context: ctx)) }
-            let head = (r.pet as? SimulatedPet)?.head ?? r.pet.focus
-            heads[r.kind] = CGPoint(x: head.x, y: Double(size.height) - head.y)
-            if (r.pet as? SimulatedPet)?.simulation.state == .sleep { sleeping.insert(r.kind) }
+        guard !isOut else {
+            image = nil
+            head = nil
+            isSleeping = false
+            return
         }
+        ctx.scaleBy(x: px * scale, y: px * scale)
+        for layer in pet.layers.reversed() { layer.paint(CGCanvas(context: ctx)) }
         image = ctx.makeImage()
-        self.heads = heads
-        if sleeping != self.sleeping { self.sleeping = sleeping }
+        let p = (pet as? SimulatedPet)?.head ?? pet.focus
+        head = CGPoint(x: p.x * scale, y: Double(size.height) - p.y * scale)
+        let sleeping = (pet as? SimulatedPet)?.simulation.state == .sleep
+        if sleeping != isSleeping { isSleeping = sleeping }
     }
 }
 
@@ -129,14 +133,13 @@ final class PetRoom: ObservableObject {
 struct PetRoomView: View {
     @ObservedObject var room: PetRoom
     var tint: Color
-    var onChoose: (PetKind) -> Void = { _ in }
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
+        ZStack {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(LinearGradient(colors: [Color.white.opacity(0.075), Color.white.opacity(0.035)],
                                      startPoint: .top, endPoint: .bottom))
-            // A warm lamp in the room; dimmer while they sleep.
+            // A warm lamp in the room; lower during focus.
             RadialGradient(colors: [tint.opacity(room.mood == .quiet ? 0.09 : 0.16), .clear],
                            center: UnitPoint(x: 0.5, y: 0.2), startRadius: 4, endRadius: 150)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -153,23 +156,19 @@ struct PetRoomView: View {
                     .resizable()
                     .frame(width: room.size.width, height: room.size.height)
             }
-            ForEach(room.inside) { r in
-                if room.sleeping.contains(r.kind), let p = room.heads[r.kind] {
-                    SleepZ().position(x: p.x + 14, y: p.y - 14)
-                }
+            if room.isSleeping, let p = room.head {
+                SleepZ().position(x: p.x + 16, y: p.y - 16)
             }
-            HStack(spacing: 6) {
-                ForEach(room.residents) { r in
-                    ResidentChip(name: r.name, isOutside: r.kind == room.outside, tint: tint)
-                        .onTapGesture { onChoose(r.kind) }
+            if room.isOut {
+                VStack(spacing: 6) {
+                    Image(systemName: "arrow.up.forward")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(tint)
+                    Text("\(room.name) гуляет")
+                        .font(NotchStyle.rounded(12, .semibold))
+                        .foregroundStyle(.white.opacity(0.7))
                 }
-            }
-            .padding(8)
-            if room.inside.isEmpty {
-                Text("Все гуляют")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.35))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
             }
         }
         .frame(width: room.size.width, height: room.size.height)
@@ -179,29 +178,7 @@ struct PetRoomView: View {
             .blur(radius: 4))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-}
-
-private struct ResidentChip: View {
-    let name: String
-    let isOutside: Bool
-    let tint: Color
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if isOutside {
-                Image(systemName: "arrow.up.forward")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(tint)
-            }
-            Text(isOutside ? "\(name) гуляет" : name)
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white.opacity(isOutside ? 0.9 : 0.6))
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(Color.black.opacity(0.45)))
-        .overlay(Capsule().strokeBorder(isOutside ? tint.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 1))
+        .animation(.easeInOut(duration: 0.25), value: room.isOut)
     }
 }
 

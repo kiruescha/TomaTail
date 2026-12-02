@@ -267,11 +267,9 @@ final class PanelDemo {
         ]
         actions = [
             (4.55, { m.playPause(); notch.updateClocks() }),
-            (7.75, { m.choose(.chameleon) }),
             (10.55, { m.showsSettings = true }),
             (13.0, { m.showsSettings = false }),
         ]
-        m.room.outside = .gecko
     }
 
     func frame(dt: Double) {
