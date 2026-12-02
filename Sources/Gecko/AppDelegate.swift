@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The pets' home in the notch (stage 1: the notch itself).
     private let notch = NotchController()
     private var notchDemo: NotchDemo?
+    private var panelDemo: PanelDemo?
     private let dragDemo = DragDemo.requested ? DragDemo() : nil
     private var currentScreenID: CGDirectDisplayID?
     private var selfTest: SelfTest?
@@ -34,6 +35,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Menu bar app: no Dock icon, no main window. (The .app bundle also sets
         // LSUIElement; this covers running the bare executable with `swift run`.)
         NSApp.setActivationPolicy(.accessory)
+        if let dir = NotchGallery.requestedDirectory() {
+            NotchGallery.render(to: dir)
+            exit(0)
+        }
 
         screens = DesktopGeometry.screens()
         pet = makePet(petOverride ?? settings.pet)
@@ -59,7 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.start()
         if NotchDemo.requested {
             notchDemo = NotchDemo(notch: notch)
-            pet.followsCursor = false  // the real pointer is not part of the demo
+        } else if PanelDemo.requested {
+            panelDemo = PanelDemo(notch: notch)
         }
         observeSystem()
         apply(settings)
@@ -132,8 +138,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         trayDemo?.frame(dt: dt, tray: tray, pet: pet)
         dragDemo?.frame(dt: dt, tray: tray, pet: pet)
         notchDemo?.frame(dt: dt)
+        panelDemo?.frame(dt: dt)
         let trayBusy = tray.frame(dt: dt, pet: pet, overlay: overlay, layerID: layers.first?.id)
-        let demo = notchDemo != nil || dragDemo != nil
+        let demo = notchDemo != nil || dragDemo != nil || panelDemo != nil
         let activity = trayBusy || demo ? .active : pet.activity
         clock.setActivity(activity)
         followPetWithClock()
@@ -166,7 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // once, when it is first chosen (never during a self-test).
         if pet.kind == .chameleon, selfTest == nil, SelfTest.requestedDuration() == nil { ColourSampler.requestAccess() }
         pet.configure(length: settings.size.length, speedMultiplier: settings.speed.multiplier)
-        pet.followsCursor = new.followsCursor && notchDemo == nil && dragDemo == nil
+        pet.followsCursor = new.followsCursor && notchDemo == nil && dragDemo == nil && panelDemo == nil
         overlay.setVisible(new.isVisible)
         tray.setVisible(new.isVisible)
         if new.isVisible {

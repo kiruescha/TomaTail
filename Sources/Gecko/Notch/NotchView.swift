@@ -9,6 +9,8 @@ enum NotchPhase: Equatable {
     case peek
     /// The panel with the timer and the pets' room.
     case open
+    /// Closed while the timer runs: a ring and the time beside the camera.
+    case compact
 }
 
 /// What the notch view shows. Owned by `NotchController`.
@@ -18,11 +20,70 @@ final class NotchModel: ObservableObject {
     @Published var layout: NotchLayout
     /// Increments on every peek, so the eyes blink in again.
     @Published var peekCount = 0
+    @Published var timer = PomodoroTimer()
+    /// The clock the views show (ticks once a second while the timer runs).
+    @Published var now = Date()
+    @Published var showsSettings = false
+    /// Minutes before a pet out on the desktop goes home by itself (0: never).
+    @Published var homeDelay = 10
+    let room: PetRoom
+    /// The app hears about timer events and pet choices here.
+    var onTimerEvents: (([PomodoroEvent]) -> Void)?
+    var onChoosePet: ((PetKind) -> Void)?
 
     /// The open panel (points), the notch included.
-    static let openSize = CGSize(width: 560, height: 190)
+    static let openSize = CGSize(width: 640, height: 204)
+    static let roomSize = CGSize(width: 204, height: 140)
+    /// Width of each side of the compact notch, beside the camera.
+    static let compactEar: CGFloat = 58
+    static let homeDelays = [5, 10, 20, 30, 0]
+    static func homeDelayTitle(_ m: Int) -> String { m == 0 ? "никогда" : "\(m) мин" }
 
-    init(layout: NotchLayout) { self.layout = layout }
+    init(layout: NotchLayout, room: PetRoom? = nil) {
+        self.layout = layout
+        self.room = room ?? PetRoom(size: Self.roomSize)
+    }
+
+    /// Where the notch settles when nobody is pointing at it.
+    var restingPhase: NotchPhase { timer.isIdle ? .rest : .compact }
+
+    // MARK: Timer controls
+
+    func playPause() {
+        now = Date()
+        if timer.isRunning { timer.pause(at: now); onTimerEvents?([]) } else { onTimerEvents?(timer.start(at: now)) }
+    }
+
+    func stop() {
+        let events = timer.stop()
+        now = Date()
+        onTimerEvents?(events)
+    }
+
+    func skip() {
+        now = Date()
+        onTimerEvents?(timer.skip(at: now))
+    }
+
+    func apply(_ s: PomodoroSettings) { timer.apply(s) }
+
+    func edit(_ change: (inout PomodoroSettings) -> Void) {
+        var s = timer.settings
+        change(&s)
+        timer.settings = s
+    }
+
+    func tick() {
+        now = Date()
+        let events = timer.tick(at: now)
+        if !events.isEmpty { onTimerEvents?(events) }
+    }
+
+    /// A pet chip in the room was tapped: that pet goes out.
+    func choose(_ kind: PetKind) {
+        guard kind != room.outside else { return }
+        onChoosePet?(kind)
+    }
 
     var notchSize: CGSize { CGSize(width: layout.notch.width, height: layout.notch.height) }
 
@@ -34,6 +95,7 @@ final class NotchModel: ObservableObject {
         case .rest: return CGSize(width: notchSize.width + 2 * r.top, height: notchSize.height)
         case .peek: return CGSize(width: notchSize.width + 2 * r.top + 2 * Self.peekEar, height: notchSize.height + 3)
         case .open: return Self.openSize
+        case .compact: return CGSize(width: notchSize.width + 2 * r.top + 2 * Self.compactEar, height: notchSize.height)
         }
     }
 
@@ -41,7 +103,7 @@ final class NotchModel: ObservableObject {
     /// and DynamicNotchKit, which match the real notch at rest.
     func radii(_ p: NotchPhase) -> (top: CGFloat, bottom: CGFloat) {
         switch p {
-        case .rest: (6, 14)
+        case .rest, .compact: (6, 14)
         case .peek: (7, 15)
         case .open: (19, 24)
         }
@@ -81,9 +143,14 @@ struct NotchView: View {
                     .frame(width: size.width, height: size.height, alignment: .topLeading)
                     .transition(.scale(scale: 0.4, anchor: .leading).combined(with: .opacity))
             }
+            if phase == .compact {
+                CompactTimer(model: model)
+                    .padding(.horizontal, r.top)
+                    .frame(width: size.width, height: size.height, alignment: .top)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
             if phase == .open {
-                OpenNotchContent(notchHeight: model.notchSize.height)
-                    .padding(.horizontal, r.top + 14)
+                OpenPanel(model: model, room: model.room)
                     .frame(width: size.width, height: size.height, alignment: .top)
                     .transition(.notchContent)
             }
@@ -103,7 +170,7 @@ struct NotchView: View {
         switch phase {
         case .open: Self.openSpring
         case .peek: Self.peekSpring
-        case .rest: Self.closeSpring
+        case .rest, .compact: Self.closeSpring
         }
     }
 }
@@ -140,47 +207,5 @@ private struct PeekEyes: View {
         }
         .frame(width: 6.5, height: 6.5)
         .shadow(color: Color(red: 1, green: 0.7, blue: 0.2).opacity(0.6), radius: 2)
-    }
-}
-
-/// Stage 1 placeholder for the open notch: the layout the timer and the
-/// pets' room will fill (stage 2 and 3).
-private struct OpenNotchContent: View {
-    let notchHeight: CGFloat
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Color.clear.frame(height: notchHeight)  // the camera cutout
-            HStack(alignment: .center, spacing: 22) {
-                ZStack {
-                    Circle().stroke(Color.white.opacity(0.12), lineWidth: 6)
-                    Circle().trim(from: 0, to: 0.0001).stroke(Color.red, lineWidth: 6)
-                    Text("25:00")
-                        .font(.system(size: 24, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.white)
-                }
-                .frame(width: 108, height: 108)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Pomodoro")
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
-                    Text("Таймер и комната питомцев появятся здесь")
-                        .font(.system(size: 12, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.55))
-                    HStack(spacing: 8) {
-                        ForEach(["25/5", "50/10", "15/3"], id: \.self) { t in
-                            Text(t)
-                                .font(.system(size: 12, weight: .medium, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.85))
-                                .padding(.horizontal, 12).padding(.vertical, 5)
-                                .background(Capsule().fill(Color.white.opacity(0.1)))
-                        }
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.top, 10)
-            Spacer(minLength: 0)
-        }
     }
 }

@@ -225,3 +225,71 @@ final class DemoBackdrop {
 
     func hide() { window.orderOut(nil) }
 }
+
+/// `Gecko --panel-demo`: opens the notch and uses the panel for a recording:
+/// the pets' room comes alive, Start is pressed (the ring and digits run),
+/// a pet is sent out from the room, the settings open and close, and the
+/// pointer leaves (the notch closes to the compact timer).
+@MainActor
+final class PanelDemo {
+    static var requested: Bool { CommandLine.arguments.contains("--panel-demo") }
+
+    private let notch: NotchController
+    private let pointer = DemoPointer()
+    private let backdrop: DemoBackdrop
+    private var time = 0.0
+    private var path: [(t: Double, p: Vec2)] = []
+    private var actions: [(t: Double, run: () -> Void)] = []
+    private var next = 0
+
+    init(notch: NotchController) {
+        self.notch = notch
+        notch.ignoresFullScreen = true
+        let m = notch.model
+        let l = m.layout
+        backdrop = DemoBackdrop(area: Rect(x: l.notch.center.x - 520, y: l.screen.maxY - 420, width: 1040, height: 420),
+                                screen: l.screen)
+        let open = m.shapeRect(.open)
+        let x0 = open.minX + Double(m.radii(.open).top) + 14
+        let contentTop = open.maxY - Double(m.notchSize.height)
+        let mid = contentTop - (Double(NotchModel.openSize.height) - Double(m.notchSize.height) - 14) / 2
+        let play = Vec2(x0 + 360 + 42 + 12 + 21, mid - 26)
+        let gear = Vec2(open.maxX - Double(m.radii(.open).top) - 14 - 12, open.maxY - Double(m.notchSize.height) / 2 - 2)
+        let roomBottom = mid - 70
+        let chip = Vec2(x0 + 150, roomBottom + 18)
+        let away = Vec2(l.door.x + 380, l.door.y - 330)
+        path = [
+            (0, away), (0.8, away), (1.6, l.door + Vec2(10, 16)),
+            (3.6, l.door + Vec2(10, 16)), (4.3, play),
+            (6.8, play), (7.5, chip),
+            (9.6, chip), (10.3, gear),
+            (11.0, gear), (13.6, gear), (14.4, away), (19, away),
+        ]
+        actions = [
+            (4.55, { m.playPause(); notch.updateClocks() }),
+            (7.75, { m.choose(.chameleon) }),
+            (10.55, { m.showsSettings = true }),
+            (13.0, { m.showsSettings = false }),
+        ]
+        m.room.outside = .gecko
+    }
+
+    func frame(dt: Double) {
+        time += dt
+        let p = position(at: time)
+        pointer.move(to: p)
+        notch.pointerOverride = p
+        while next < actions.count, time >= actions[next].t {
+            actions[next].run()
+            next += 1
+        }
+        if time > 18.5 { pointer.hide(); backdrop.hide() }
+    }
+
+    private func position(at t: Double) -> Vec2 {
+        guard let n = path.firstIndex(where: { $0.t > t }) else { return path.last!.p }
+        guard n > 0 else { return path[0].p }
+        let a = path[n - 1], b = path[n]
+        return Vec2.lerp(a.p, b.p, GMath.easeInOut(GMath.clamp((t - a.t) / (b.t - a.t), 0, 1)))
+    }
+}

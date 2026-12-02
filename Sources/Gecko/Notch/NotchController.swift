@@ -75,6 +75,17 @@ final class NotchController {
         let host = NSHostingView(rootView: NotchView(model: model))
         host.sizingOptions = []
         panel.contentView = host
+        model.onTimerEvents = { [weak self] events in self?.timerEvents(events) }
+        model.onChoosePet = { [weak self] kind in self?.model.room.outside = kind }
+        model.room.outside = .gecko
+    }
+
+    /// Something happened on the timer: the room's mood follows it (quiet
+    /// during focus), and the clocks start or stop.
+    private func timerEvents(_ events: [PomodoroEvent]) {
+        let t = model.timer
+        model.room.mood = t.phase == .focus && t.isRunning ? .quiet : .awake
+        updateClocks()
     }
 
     // MARK: Setup
@@ -144,26 +155,34 @@ final class NotchController {
         let hot = model.layout.hotZone.contains(p)
 
         switch model.phase {
-        case .rest:
-            guard hot, !buttonDown, speed < Self.flyBySpeed else { return }
+        case .rest, .compact:
+            guard hot, !buttonDown, speed < Self.flyBySpeed, openTimer == nil else {
+                if !hot { cancel(&openTimer) }
+                return
+            }
             // A full-screen app (a video, a game) on that display: leave it be.
             if !ignoresFullScreen, Self.fullScreenApp(on: model.layout.screen) { return }
-            set(.peek)
+            // At rest it peeks first; showing the timer it just opens after the pause.
+            if model.phase == .rest { set(.peek) }
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
             schedule(&openTimer, after: Self.openDelay) { [weak self] in
-                guard let self, self.model.phase == .peek else { return }
+                guard let self, self.model.phase == .peek || self.model.phase == .compact else { return }
+                self.openTimer = nil
                 let still = self.model.layout.hotZone.contains(self.pointer)
-                if still { self.set(.open) } else { self.set(.rest) }
+                if still { self.set(.open) } else { self.set(self.model.restingPhase) }
             }
         case .peek:
-            if !hot { cancel(&openTimer); set(.rest) }
+            if !hot { cancel(&openTimer); set(model.restingPhase) }
         case .open:
             let shape = model.shapeRect(.open)
             panel.ignoresMouseEvents = !shape.contains(p)
             if shape.insetBy(-10).contains(p) || hot {
                 cancel(&closeTimer)
             } else if closeTimer == nil {
-                schedule(&closeTimer, after: Self.closeDelay) { [weak self] in self?.set(.rest) }
+                schedule(&closeTimer, after: Self.closeDelay) { [weak self] in
+                    guard let self else { return }
+                    self.set(self.model.restingPhase)
+                }
             }
         }
     }
@@ -173,10 +192,10 @@ final class NotchController {
     private func clicked() {
         let p = pointer
         switch model.phase {
-        case .rest, .peek:
+        case .rest, .peek, .compact:
             if model.layout.hotZone.contains(p) { set(.open) }
         case .open:
-            if !model.shapeRect(.open).contains(p) { set(.rest) }
+            if !model.shapeRect(.open).contains(p) { set(model.restingPhase) }
         }
     }
 
@@ -212,9 +231,54 @@ final class NotchController {
         cancel(&closeTimer)
         guard model.phase != phase else { return }
         if phase == .peek { model.peekCount += 1 }
+        if phase != .open { model.showsSettings = false }
         model.phase = phase
+        updateClocks()
         panel.ignoresMouseEvents = !(phase == .open && model.shapeRect(.open).contains(pointer))
         onPhaseChange?(phase)
+    }
+
+    // MARK: Clocks
+
+    private var tickTimer: Timer?
+    private var roomTimer: Timer?
+
+    /// The timer ticks once a second while it runs (or the panel shows it);
+    /// the room is animated only while the panel is open.
+    func updateClocks() {
+        let ticking = !model.timer.isIdle || model.phase == .open
+        if ticking, tickTimer == nil {
+            let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tickNow() }
+            }
+            t.tolerance = 0.05
+            RunLoop.main.add(t, forMode: .common)
+            tickTimer = t
+        } else if !ticking {
+            tickTimer?.invalidate()
+            tickTimer = nil
+        }
+        let animating = model.phase == .open
+        if animating, roomTimer == nil {
+            model.room.step(dt: 0)
+            let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.model.room.step(dt: 1.0 / 30) }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            roomTimer = t
+        } else if !animating {
+            roomTimer?.invalidate()
+            roomTimer = nil
+        }
+    }
+
+    private func tickNow() {
+        withAnimation(.snappy) { model.tick() }
+        // The timer stopped or started while closed: show or hide the compact notch.
+        if model.phase == .rest || model.phase == .compact, model.phase != model.restingPhase {
+            set(model.restingPhase)
+        }
+        updateClocks()
     }
 
     private func schedule(_ slot: inout DispatchWorkItem?, after seconds: Double, _ work: @escaping @MainActor () -> Void) {
