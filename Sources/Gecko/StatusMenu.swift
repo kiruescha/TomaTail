@@ -12,6 +12,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onRequestAccessibility: (() -> Void)?
     var onRequestScreenAccess: (() -> Void)?
     var hasScreenAccess: () -> Bool = { false }
+    var onTakeClipboard: (() -> Void)?
+    var onEmptyTray: (() -> Void)?
+    var trayCount: () -> Int = { 0 }
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
@@ -58,6 +61,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             }
         }
         menu.addItem(.separator())
+        let take = action("Put Clipboard on \(name)", #selector(takeClipboard))
+        take.isEnabled = settings.isVisible
+        menu.addItem(take)
+        let n = trayCount()
+        let empty = action(n == 0 ? "Tray Is Empty" : "Empty Tray (\(n) \(n == 1 ? "item" : "items"))", #selector(emptyTray))
+        empty.isEnabled = n > 0
+        menu.addItem(empty)
+        menu.addItem(.separator())
         menu.addItem(submenu("Pet", PetKind.available.map { ($0.displayName, $0 == settings.pet, $0.rawValue) },
                              #selector(pickPet(_:))))
         menu.addItem(submenu("Size", AppSettings.Size.allCases.map { ($0.title, $0 == settings.size, $0.rawValue) },
@@ -93,6 +104,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func toggleWindows() { settings.interactsWithWindows.toggle(); onChange?(settings) }
     @objc private func toggleFollowCursor() { settings.followsCursor.toggle(); onChange?(settings) }
     @objc private func togglePause() { isPaused.toggle(); onPauseToggle?(isPaused) }
+    @objc private func takeClipboard() { onTakeClipboard?() }
+    @objc private func emptyTray() { onEmptyTray?() }
     @objc private func quit() { NSApp.terminate(nil) }
 
     @objc private func pickSize(_ sender: NSMenuItem) {

@@ -18,6 +18,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let spaceDirection = SpaceDirection()
     private let accessibility = AccessibilityWatcher()
     private var menu: StatusMenu?
+    /// The pet as a copy tray: drop files and pictures on it, drag them back out.
+    private let tray = TrayController()
+    private let trayDemo = TrayDemo.requestedFiles().map(TrayDemo.init(files:))
     private var currentScreenID: CGDirectDisplayID?
     private var selfTest: SelfTest?
     /// `--pet gecko|spider` (self-test): overrides the saved choice without saving it.
@@ -40,6 +43,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AccessibilityWatcher.requestAccess()
             self?.accessibility.followFrontmost()
         }
+        menu.onTakeClipboard = { [weak self] in self?.tray.takeClipboard() }
+        menu.onEmptyTray = { [weak self] in self?.tray.store.removeAll() }
+        menu.trayCount = { [weak self] in self?.tray.store.count ?? 0 }
+        tray.userPaused = { [weak menu] in menu?.isPaused ?? false }
         self.menu = menu
         windowTracker.displays = screens.map(\.walkable)
         accessibility.onChange = { [weak self] in self?.windowTracker.nudge() }
@@ -113,7 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay.render(layers, screens: screens, scene: gecko?.simulation.surfaces.scene ?? scene ?? .empty,
                        generation: windowTracker.generation, reassert: windowTracker.isHeld)
         if scene != nil, let front = layers.first { watchStack(layer: front.drawLayer, layerID: front.id, dt: dt) }
-        let activity = pet.activity
+        trayDemo?.frame(dt: dt, tray: tray, pet: pet)
+        let trayBusy = tray.frame(dt: dt, pet: pet, overlay: overlay, layerID: layers.first?.id)
+        let activity = trayBusy ? .active : pet.activity
         clock.setActivity(activity)
         followPetWithClock()
         selfTest?.recordFrame(dt: dt, activity: activity, label: pet.statusLabel)
@@ -147,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pet.configure(length: settings.size.length, speedMultiplier: settings.speed.multiplier)
         pet.followsCursor = new.followsCursor
         overlay.setVisible(new.isVisible)
+        tray.setVisible(new.isVisible)
         if new.isVisible {
             currentScreenID = nil
             frame(0)  // draws immediately and (re)starts the clock
