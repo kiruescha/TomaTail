@@ -38,6 +38,16 @@ enum NotchGallery {
                 breakRunning(m, ago: 108, now: now)
                 m.room.isOut = true
             },
+            Shot(name: "9-chameleon-break", phase: .open) { m in
+                playRounds(m, 1, now: now)
+                breakRunning(m, ago: 108, now: now)
+                m.room.setActive(.chameleon)
+            },
+            Shot(name: "10-chameleon-focus", phase: .open) { m in
+                _ = m.timer.start(at: now.addingTimeInterval(-(6 * 60 + 18)))
+                m.room.mood = .quiet
+                m.room.setActive(.chameleon)
+            },
             Shot(name: "4-open-paused", phase: .open) { m in
                 _ = m.timer.start(at: now.addingTimeInterval(-(11 * 60 + 5)))
                 m.timer.pause(at: now)
@@ -60,7 +70,8 @@ enum NotchGallery {
             let model = NotchModel(layout: layout, room: room)
             model.now = now
             shot.setup(model)
-            room.settle(seconds: 5)
+            room.lamp = NotchStyle.lampColour(model.timer.phase)
+            room.settle(seconds: 6)
             model.phase = shot.phase
             let view = GalleryFrame(model: model, layout: layout)
             let r = ImageRenderer(content: view)

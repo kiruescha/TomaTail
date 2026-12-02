@@ -96,9 +96,20 @@ final class PetRoom: ObservableObject {
     /// Puts the pet to sleep now (previews, and the odd nap during focus).
     func nap() { (pet as? SimulatedPet)?.simulation.force(.sleep) }
 
+    /// The colour of the room around the pet: dark, warmed by the lamp in
+    /// the phase's colour. The chameleon blends with it exactly as it does
+    /// with whatever is under it on the desktop (same colour wave, same
+    /// contrast rule), so it turns warm in focus and green on a break.
+    var lamp = RGBA(1.0, 0.62, 0.04)
+
+    var roomColour: RGBA {
+        let base = RGBA(0.09, 0.08, 0.07), k = mood == .quiet ? 0.12 : 0.2
+        return RGBA(base.r + (lamp.r - base.r) * k, base.g + (lamp.g - base.g) * k, base.b + (lamp.b - base.b) * k)
+    }
+
     private func update(_ dt: Double) {
-        // No background colour: the chameleon keeps its own colours here.
-        pet.update(dt: dt, context: PetContext(displays: [Self.world(size, realLength: realLength).insetBy(6)]))
+        pet.update(dt: dt, context: PetContext(displays: [Self.world(size, realLength: realLength).insetBy(6)],
+                                               background: roomColour))
     }
 
     private func applySpeed() {

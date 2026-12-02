@@ -20,6 +20,15 @@ enum NotchStyle {
         }
     }
 
+    /// The same tints as plain numbers, for the room's lamp.
+    static func lampColour(_ phase: PomodoroPhase) -> RGBA {
+        switch phase {
+        case .focus: RGBA(1.0, 0.62, 0.04)
+        case .shortBreak: RGBA(0.19, 0.82, 0.35)
+        case .longBreak: RGBA(0.39, 0.82, 1.0)
+        }
+    }
+
     static func name(_ phase: PomodoroPhase) -> String {
         switch phase {
         case .focus: "Фокус"

@@ -83,6 +83,7 @@ final class NotchController {
     private func timerEvents(_ events: [PomodoroEvent]) {
         let t = model.timer
         model.room.mood = t.phase == .focus && t.isRunning ? .quiet : .awake
+        model.room.lamp = NotchStyle.lampColour(t.phase)
         updateClocks()
     }
 
