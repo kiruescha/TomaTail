@@ -156,6 +156,12 @@ public final class ChameleonPet: SimulatedPet {
 
     public var statusLabel: String { simulation.state.rawValue }
 
+    @discardableResult
+    public func attend(to point: Vec2?) -> Bool {
+        simulation.attend(point)
+        return true
+    }
+
     // MARK: Colour
 
     private static let hiding: Set<BehaviourState> = [.notice, .approach, .watch, .pounce]
@@ -260,7 +266,7 @@ public final class ChameleonPet: SimulatedPet {
         let heading = pose.heading.angle
         let behaviour = simulation.behaviour
         let engaged = behaviour.attention.isEngaged || behaviour.state == .curious || behaviour.state == .pounce
-            || look.fly != nil
+            || behaviour.state == .attend || look.fly != nil
         wanderTimer -= dt
         if wanderTimer <= 0 {
             wanderAngle = rng.range(-2.4, 2.4)  // it can look almost straight back

@@ -58,4 +58,10 @@ public final class GeckoPet: Pet {
     }
 
     public var statusLabel: String { simulation.state.rawValue }
+
+    @discardableResult
+    public func attend(to point: Vec2?) -> Bool {
+        simulation.attend(point)
+        return true
+    }
 }

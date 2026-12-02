@@ -47,11 +47,19 @@ public enum BehaviourState: String, CaseIterable, Sendable {
     /// Sneaks behind a window, waits, then peeks out from the edge.
     case hide
 
+    // App events.
+
+    /// Something is being dragged around (a file for the tray): eases to a
+    /// stop and follows it with its head, turning to face it when it must.
+    case attend
+
     /// States that only make sense while paying attention to the pointer.
     public static let cursorDriven: Set<BehaviourState> = [.notice, .approach, .watch, .follow, .startle, .pounce]
     public var isCursorDriven: Bool { Self.cursorDriven.contains(self) }
     /// States that need windows on screen.
     public static let windowDriven: Set<BehaviourState> = [.ride, .hide]
+    /// States the app asks for (a file being dragged).
+    public static let appDriven: Set<BehaviourState> = [.attend]
 }
 
 /// Pose targets for one state. All values are damped by the simulation.
@@ -193,6 +201,10 @@ public struct BehaviourMachine: Sendable {
     private var shakes = 0
     private var shookOff = false
     private var hidePlan: HidePlan?
+    /// What it is attending to (`attend`), nil once it has gone.
+    public private(set) var attendPoint: Vec2?
+    /// Seconds since the attended thing went away.
+    private var attendGone = 0.0
 
     /// Where to sneak behind a window and peek out (world points).
     private struct HidePlan: Sendable {
@@ -250,6 +262,9 @@ public struct BehaviourMachine: Sendable {
 
         case .curious:
             updateCurious(c, &rng)
+
+        case .attend:
+            updateAttend(dt, c, &rng)
 
         case .fall:
             if c.fallLanded || stateTime > 5 {
@@ -359,6 +374,7 @@ public struct BehaviourMachine: Sendable {
         let event = attention.update(dt: dt, cursor: c.cursor, observer: c.position, size: c.length,
                                      sensitivity: sensitivity, rng: &rng)
         if holdCourse { return false }  // walking in on a new desktop: no distractions
+        if state == .attend { return false }  // the pointer is the thing it watches already
         switch event {
         case .startled(let from) where state != .fall:
             startleFrom = from
@@ -1016,6 +1032,16 @@ public struct BehaviourMachine: Sendable {
                 e.toeSpread = 0.45; e.padScale = 1; e.tailSwing = 0.05; e.maxHeadYaw = 0.35
             }
 
+        case .attend:
+            attendGone = 0
+            tiltTimer = rng.range(0.6, 1.6)
+            // Brakes over about half a second instead of stopping dead, and
+            // turns without hurry.
+            accelScale = 0.26
+            maxTurnRate = 3
+            e.eyeWide = 1.12; e.pupil = 1.3; e.maxHeadYaw = 0.75; e.tailSwing = 0.05; e.legExtend = 0.97
+            e.breathPeriod = 2.2; e.toeSpread = 0.75; e.padScale = 1.15; e.headScale = 1.02
+
         case .pounce:
             attention.didPounce(rng: &rng)
             duration = tongueInsteadOfLunge ? rng.range(0.35, 0.7) : rng.range(0.9, 1.7)  // wiggle time
@@ -1066,6 +1092,56 @@ public struct BehaviourMachine: Sendable {
         }
         // Nothing suitable (tiny screen?): head back toward a safe spot.
         return c.world.nearestValidPoint(to: c.position, margin: margin)
+    }
+
+    /// Something is carried around on screen (`point`), or it went away (nil).
+    /// The gecko winds down whatever it was doing and watches it; once it has
+    /// been gone for a moment, it goes back to its own life.
+    public mutating func attend(_ point: Vec2?, context c: Context, rng: inout SeededRandom) {
+        if let point {
+            attendPoint = point
+            attendGone = 0
+            guard state != .attend, !Self.busy.contains(state) else { return }
+            enter(.attend, c, &rng)
+        } else if state == .attend, attendPoint != nil {
+            attendPoint = nil
+            attendGone = 0
+        }
+    }
+
+    /// States an attend must not cut short (a fall, holding on to a moving window).
+    private static let busy: Set<BehaviourState> = [.fall, .ride]
+
+    private mutating func updateAttend(_ dt: Double, _ c: Context, _ rng: inout SeededRandom) {
+        guard let p = attendPoint else {
+            // Gone: keep looking where it was for a beat, then carry on.
+            attendGone += dt
+            headTilt = 0
+            face = nil
+            if attendGone > 0.9 { enter(.idle, c, &rng, rest: rng.range(0.6, 1.6)) }
+            return
+        }
+        lookTarget = p
+        // Turn the body only once it has (nearly) stopped, and only when the
+        // head can't reach: a slow pivot on the spot.
+        let want = (p - c.position).angle
+        let off = abs(GMath.wrapAngle(want - c.heading))
+        if c.speed < 0.25 * c.length, p.distance(to: c.position) > 0.5 * c.length {
+            if off > expression.maxHeadYaw + 0.2 { turningToCursor = true }
+            if off < 0.2 { turningToCursor = false }
+        }
+        face = turningToCursor ? want : nil
+        // Head tilts now and then, as if puzzling over what it is.
+        tiltTimer -= dt
+        if tiltTimer <= 0 {
+            if headTilt != 0 {
+                headTilt = 0
+                tiltTimer = rng.range(1.2, 3.0)
+            } else {
+                headTilt = rng.sign() * rng.range(0.22, 0.4)
+                tiltTimer = rng.range(0.5, 1.1)
+            }
+        }
     }
 
     /// Rests for a moment (after being placed somewhere new).

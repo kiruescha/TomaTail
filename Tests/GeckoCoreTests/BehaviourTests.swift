@@ -41,7 +41,8 @@ final class BehaviourTests: XCTestCase {
         }
         // Cursor-driven states need a pointer; CursorBehaviourTests covers them.
         XCTAssertEqual(Set(BehaviourState.allCases).subtracting(BehaviourState.cursorDriven)
-                        .subtracting(BehaviourState.windowDriven).subtracting(seen), [],
+                        .subtracting(BehaviourState.windowDriven).subtracting(BehaviourState.appDriven)
+                        .subtracting(seen), [],
                        "never reached")
         XCTAssertTrue(seen.isDisjoint(with: BehaviourState.cursorDriven), "cursor state without a cursor")
     }

@@ -88,7 +88,7 @@ final class TrayController {
         self.pet = pet
         time += dt
         watcher.poll()
-        guard isVisible else { releasePause(); return false }
+        guard isVisible else { pet.attend(to: nil); releasePause(); return false }
 
         let mouse = mouseOverride ?? Vec2(NSEvent.mouseLocation)
         let liveSpot = pet.carrySpot
@@ -99,6 +99,7 @@ final class TrayController {
 
         if store.isEmpty && !catching && arrivals.isEmpty {
             fanOpen = false
+            pet.attend(to: nil)
             releasePause()
             if panel.isVisible { panel.orderOut(nil) }
             return false
@@ -117,7 +118,16 @@ final class TrayController {
         }
 
         // The pet holds still while it is being given something or browsed.
-        if hoverDrop || fanOpen { holdStill(pet) } else { releasePause() }
+        // From the moment a file is picked up anywhere on screen it eases to
+        // a stop and watches it come (pets that can't, are simply paused).
+        let watching = catching || fanOpen
+        if pet.attend(to: watching ? mouse : nil) {
+            releasePause()
+        } else if hoverDrop || fanOpen {
+            holdStill(pet)
+        } else {
+            releasePause()
+        }
 
         // Lay out everything in world (screen) coordinates.
         var world = TrayScene()

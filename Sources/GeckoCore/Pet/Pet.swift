@@ -107,8 +107,17 @@ public protocol Pet: AnyObject {
     func desktopSwitched(to area: Rect, fromRight: Bool) -> Bool
     /// One line for the self-test: what the pet is doing right now.
     var statusLabel: String { get }
+
+    /// Something is being dragged around at `point` (a file on its way to
+    /// the tray), or nil once it is gone. A pet that can, eases to a stop
+    /// and watches it; returns false when it can't (the app then just
+    /// pauses it).
+    @discardableResult
+    func attend(to point: Vec2?) -> Bool
 }
 
 public extension Pet {
     var displayName: String { kind.displayName }
+    @discardableResult
+    func attend(to point: Vec2?) -> Bool { false }
 }
