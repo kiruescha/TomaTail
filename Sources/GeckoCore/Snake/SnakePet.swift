@@ -43,7 +43,7 @@ public final class SnakePet: Pet {
         public var lengthFactor = 2.2
         /// Gliding: speed (L/s), wave amplitude (rad), wavelength (L).
         public var glide = (speed: 0.36, amplitude: 0.62, wavelength: 0.52)
-        public var stalk = (speed: 0.13, amplitude: 0.5, wavelength: 0.34)
+        public var stalk = (speed: 0.2, amplitude: 0.5, wavelength: 0.34)
         /// Seconds the pointer must be still before a hunt starts.
         public var huntDelay = (4.0, 8.0)
         /// How far away (L) a still pointer can be and still get hunted.
@@ -152,9 +152,12 @@ public final class SnakePet: Pet {
     public var head: Vec2 { body.head }
     public var statusLabel: String { state.rawValue + (tired ? " (tired)" : "") }
 
+    /// 60 fps while anything moves fast (gliding, the tongue, a strike), 30
+    /// while only the head turns or the coils pulse, 20 once it just breathes.
     public var activity: PetActivity {
-        calmTime > 1.5 ? .calm : .active
+        level == .calm ? (calmTime > 0.6 ? .calm : .gentle) : level
     }
+    private var level = PetActivity.active
 
     public func configure(length: Double, speedMultiplier: Double) {
         baseLength = length
@@ -206,10 +209,16 @@ public final class SnakePet: Pet {
         move(dt)
         animateNeck(dt)
         animateTongue(dt)
-        let moved = body.points[0].distance(to: before) + abs(lift.velocity) * length * 0.05
-        let still = moved < 0.02 && speed < 0.5 && tongueTime == nil && neck.allSatisfy { abs($0.velocity) < 0.002 }
-            && ![.squeeze, .windup, .strike, .release].contains(state)
-        calmTime = still ? calmTime + dt : 0
+        let moved = body.points[0].distance(to: before)
+        if moved > 0.05 * dt * length || speed > 0.5 || tongueTime != nil || [.strike, .wrap, .release].contains(state) {
+            level = .active
+        } else if neck.contains(where: { abs($0.velocity) > 0.01 }) || abs(lift.velocity) > 0.01
+                    || [.squeeze, .windup, .defend].contains(state) {
+            level = .gentle
+        } else {
+            level = .calm
+        }
+        calmTime = level == .calm ? calmTime + dt : 0
     }
 
     // MARK: Behaviour
@@ -304,24 +313,24 @@ public final class SnakePet: Pet {
 
         switch state {
         case .idle:
-            if canHunt(prey) && cursorStill(min(huntDelay * 0.5, 2.5)) { enter(.notice); return }
+            if canHunt(prey) && cursorStill(1.5) { enter(.notice); return }
             if stateTime > idleDuration {
                 glideTarget = pickGlideTarget()
                 enter(rng.chance(0.3) ? .coilUp : .glide)
             }
         case .glide, .enter:
-            if state == .glide, canHunt(prey) && cursorStill(min(huntDelay * 0.5, 2.5)) { enter(.notice); return }
+            if state == .glide, canHunt(prey) && cursorStill(1.5) { enter(.notice); return }
             if let t = glideTarget, body.head.distance(to: t) < 0.22 * L || stateTime > 25 {
                 glideTarget = nil
                 enter(rng.chance(0.25) && state == .glide ? .coilUp : .idle)
             }
         case .coilUp:
-            if canHunt(prey) && cursorStill(min(huntDelay * 0.5, 2.5)) { coil = nil; enter(.notice); return }
+            if canHunt(prey) && cursorStill(1.5) { coil = nil; enter(.notice); return }
             if let k = coil, k.turned >= k.total - 0.02 { enter(.rest) }
             if stateTime > 20 { enter(.rest) }
         case .rest:
             if tired, stateTime > restDuration { tired = false }
-            if !tired, canHunt(prey) && cursorStill(min(huntDelay * 0.5, 3)) { enter(.notice); return }
+            if !tired, canHunt(prey) && cursorStill(2.0) { enter(.notice); return }
             if stateTime > restDuration {
                 coil = nil
                 glideTarget = pickGlideTarget()
@@ -330,13 +339,16 @@ public final class SnakePet: Pet {
         case .notice:
             guard let prey, canHunt(prey) else { enter(.idle); return }
             lookTarget = prey
-            if cursorStill(huntDelay) && stateTime > 0.8 {
-                enter(body.head.distance(to: prey) < tuning.strikeRange * L + 6 ? .windup : .stalk)
-            }
+            // Creeps closer once the pointer has been still a while; strikes
+            // only after the full 4 to 8 seconds.
+            let close = body.head.distance(to: prey) < tuning.strikeRange * L + 6
+            if close, cursorStill(huntDelay) { enter(.windup) }
+            else if !close, cursorStill(huntDelay * 0.5), stateTime > 0.6 { enter(.stalk) }
         case .stalk:
-            guard let prey, canHunt(prey), cursorStill(huntDelay) else { enter(.idle); return }
+            guard let prey, canHunt(prey), cursorStill(0.15) else { enter(.idle); return }
             lookTarget = prey
-            if body.head.distance(to: prey) < tuning.strikeRange * L || stateTime > 14 { enter(.windup) }
+            let close = body.head.distance(to: prey) < tuning.strikeRange * L
+            if (close || stateTime > 14) && cursorStill(huntDelay) { enter(.windup) }
         case .windup:
             guard let prey, canHunt(prey), cursorStill(huntDelay) else { enter(.idle); return }
             lookTarget = prey
@@ -493,13 +505,14 @@ public final class SnakePet: Pet {
             moveTimer -= dt
             if moveTimer <= 0 {
                 pausing.toggle()
-                moveTimer = pausing ? rng.range(0.4, 1.1) : rng.range(0.9, 1.8)
+                moveTimer = pausing ? rng.range(0.3, 0.7) : rng.range(1.0, 1.9)
             }
             // Far off it closes in at an easy glide; the last body length is a
             // slow creep that stops now and then.
             let far = GMath.smoothstep(0.9 * L, 1.7 * L, lookTarget.map { body.head.distance(to: $0) } ?? 0)
             if far > 0.5 { pausing = false }
-            want = pausing ? 0 : GMath.lerp(tuning.stalk.speed, tuning.glide.speed * 0.85, far) * L * mult
+            let arrived = lookTarget.map { body.head.distance(to: $0) < tuning.strikeRange * L } ?? false
+            want = pausing || arrived ? 0 : GMath.lerp(tuning.stalk.speed, tuning.glide.speed * 0.85, far) * L * mult
             wave = (GMath.lerp(tuning.stalk.amplitude, tuning.glide.amplitude * 0.8, far),
                     GMath.lerp(tuning.stalk.wavelength, tuning.glide.wavelength, far) * L)
             if let prey = lookTarget {

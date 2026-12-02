@@ -128,15 +128,18 @@ public struct SnakePainter: Sendable {
     private func drawMarkings(_ a: Int, _ b: Int, _ g: SnakeGeometry, on canvas: GeckoCanvas) {
         let s0 = Double(a) * g.seg, s1 = Double(b) * g.seg
         let L = g.L
+        // One fill per tone (shapes of one tone never overlap).
+        var rims = GPath(), cores = GPath()
         for m in g.saddles where m.s + m.halfLength > s0 - 2 && m.s - m.halfLength < s1 + 2 {
-            canvas.fill(g.blotch(at: m.s, halfLength: m.halfLength, across: m.across, skew: m.skew), color: palette.saddleRim)
-            canvas.fill(g.blotch(at: m.s, halfLength: m.halfLength * 0.78, across: m.across * 0.9, skew: m.skew),
-                        color: palette.saddle)
+            rims = rims.appending(g.blotch(at: m.s, halfLength: m.halfLength, across: m.across, skew: m.skew))
+            cores = cores.appending(g.blotch(at: m.s, halfLength: m.halfLength * 0.78, across: m.across * 0.9, skew: m.skew))
         }
+        canvas.fill(rims, color: palette.saddleRim)
+        canvas.fill(cores, color: palette.saddle)
         _ = L
         var spots = GPath()
         for m in g.spots where m.s > s0 - 4 && m.s < s1 + 4 {
-            spots = spots.appending(g.blotch(at: m.s, halfLength: m.halfLength, across: 0.2, skew: 0, centre: m.u))
+            spots = spots.appending(g.blotch(at: m.s, halfLength: m.halfLength, across: 0.2, skew: 0, centre: m.u, detail: 10))
         }
         canvas.fill(spots, color: palette.saddle)
     }
@@ -339,9 +342,8 @@ private struct SnakeGeometry {
     }
 
     /// A rounded blotch on the body: centred at arc length s, `across` of the half-width wide.
-    func blotch(at s: Double, halfLength hl: Double, across: Double, skew: Double, centre u0: Double = 0) -> GPath {
+    func blotch(at s: Double, halfLength hl: Double, across: Double, skew: Double, centre u0: Double = 0, detail k: Int = 22) -> GPath {
         var pts: [Vec2] = []
-        let k = 28
         for j in 0..<k {
             let th = Double(j) / Double(k) * 2 * .pi
             // Squarish (superellipse) blotches: saddles across the back with

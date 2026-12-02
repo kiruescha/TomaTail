@@ -25,6 +25,7 @@ import GeckoRender
 let args = CommandLine.arguments
 let out = URL(fileURLWithPath: args.count > 1 ? args[1] : "preview", isDirectory: true)
 if args.contains("--bench") {
+    benchmarkSnake()
     benchmarkDrawing()
     exit(0)
 }

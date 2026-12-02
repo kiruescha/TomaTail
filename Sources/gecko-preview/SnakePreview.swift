@@ -262,3 +262,36 @@ private func renderCoilVideo(to url: URL, painter: SnakePainter) {
     video.finish()
     print("wrote \(url.path): " + states.joined(separator: " → "))
 }
+
+/// Painting and simulation cost of the snake, per frame.
+func benchmarkSnake() {
+    let s = makeSnake(seed: 2, head: Vec2(480, 300), heading: 0.2)
+    s.force(.glide)
+    var poses: [SnakePose] = []
+    let t0 = Date()
+    for i in 0..<(60 * 30) {
+        s.update(dt: 1.0 / 60, context: PetContext(displays: [world]))
+        if i == 60 * 12 { s.force(.coilUp) }
+        if i % 6 == 0 { poses.append(s.makePose()) }
+    }
+    let simMs = Date().timeIntervalSince(t0) / 1800 * 1000
+    let painter = SnakePainter()
+    let ctx = CGContext(data: nil, width: 700, height: 700, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let start = Date()
+    var n = 0
+    for _ in 0..<3 {
+        for p in poses {
+            ctx.clear(CGRect(x: 0, y: 0, width: 700, height: 700))
+            ctx.saveGState()
+            ctx.scaleBy(x: 2, y: 2)
+            let b = p.bounds
+            ctx.translateBy(x: -b.minX, y: -b.minY)
+            painter.paint(p, on: CGCanvas(context: ctx))
+            ctx.restoreGState()
+            n += 1
+        }
+    }
+    let ms = Date().timeIntervalSince(start) / Double(n) * 1000
+    print(String(format: "snake: sim %.3f ms/frame, paint %.3f ms/frame (%d frames)", simMs, ms, n))
+}
