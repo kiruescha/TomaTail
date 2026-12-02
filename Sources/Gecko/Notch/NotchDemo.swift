@@ -278,10 +278,75 @@ final class PanelDemo {
         pointer.move(to: p)
         notch.pointerOverride = p
         while next < actions.count, time >= actions[next].t {
-            actions[next].run()
             next += 1
+            actions[next - 1].run()  // after counting it: an action may re-enter here
         }
         if time > 18.5 { pointer.hide(); backdrop.hide() }
+    }
+
+    private func position(at t: Double) -> Vec2 {
+        guard let n = path.firstIndex(where: { $0.t > t }) else { return path.last!.p }
+        guard n > 0 else { return path[0].p }
+        let a = path[n - 1], b = path[n]
+        return Vec2.lerp(a.p, b.p, GMath.easeInOut(GMath.clamp((t - a.t) / (b.t - a.t), 0, 1)))
+    }
+}
+
+/// `Gecko --home-demo`: the pet's life with its home, for a recording. It
+/// climbs out of the notch, a focus starts (it walks home and climbs in),
+/// the notch is opened (it is in its room, and stays in: it's focus time),
+/// the focus is skipped to a break (it comes out under the open panel),
+/// and the pointer leaves (the notch shows the break's time).
+@MainActor
+final class HomeDemo {
+    static var requested: Bool { CommandLine.arguments.contains("--home-demo") }
+
+    private let notch: NotchController
+    private let pointer = DemoPointer()
+    private var backdrop: DemoBackdrop?
+    private var time = 0.0
+    private var path: [(t: Double, p: Vec2)] = []
+    private var actions: [(t: Double, run: () -> Void)] = []
+    private var next = 0
+
+    init(notch: NotchController, comeOut: @escaping () -> Void) {
+        self.notch = notch
+        notch.ignoresFullScreen = true
+        let m = notch.model
+        let l = m.layout
+        backdrop = DemoBackdrop(area: l.screen, screen: l.screen, level: NSWindow.Level(rawValue: 2))
+        let open = m.shapeRect(.open)
+        let x0 = open.minX + Double(m.radii(.open).top) + 14
+        let contentTop = open.maxY - Double(m.notchSize.height)
+        let mid = contentTop - (Double(NotchModel.openSize.height) - Double(m.notchSize.height) - 14) / 2
+        let play = Vec2(x0 + 360 + 42 + 12 + 21, mid - 26)
+        let skip = Vec2(play.x + 21 + 12 + 15, play.y)
+        let away = Vec2(l.door.x + 420, l.door.y - 380)
+        path = [
+            (0, away), (2.6, away), (3.3, l.door + Vec2(12, 14)),      // open the notch
+            (4.0, l.door + Vec2(12, 14)), (4.6, play),                  // start a focus
+            (5.4, play), (6.1, away),                                   // leave: it walks home
+            (13.5, away), (14.2, l.door + Vec2(-10, 14)),               // open again: it is in its room
+            (16.0, l.door + Vec2(-10, 14)), (16.6, skip),               // skip to the break: it comes out
+            (20.0, skip), (20.7, away), (26, away),
+        ]
+        actions = [
+            (0.6, comeOut),
+            (4.8, { m.playPause() }),
+            (16.9, { m.skip() }),
+        ]
+    }
+
+    func frame(dt: Double) {
+        time += dt
+        let p = position(at: time)
+        pointer.move(to: p)
+        notch.pointerOverride = p
+        while next < actions.count, time >= actions[next].t {
+            next += 1
+            actions[next - 1].run()  // after counting it: an action may re-enter here
+        }
+        if time > 25.5 { pointer.hide(); backdrop?.hide() }
     }
 
     private func position(at t: Double) -> Vec2 {

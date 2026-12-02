@@ -63,8 +63,12 @@ final class NotchController {
     /// Room around the open panel for the spring's overshoot and the shadow.
     static let margin: CGFloat = 40
 
-    /// Called whenever the phase changes (the app may react: pets, demo).
+    /// Called whenever the phase changes (demos log it).
     var onPhaseChange: ((NotchPhase) -> Void)?
+    /// The notch opened (the app may let the pet out).
+    var onOpen: (() -> Void)?
+    /// The timer did something (the app sends the pet home or out).
+    var onTimer: (([PomodoroEvent]) -> Void)?
     /// `--notch-demo`: a scripted pointer instead of the real one.
     var pointerOverride: Vec2? { didSet { if let p = pointerOverride { pointerMoved(to: p, buttonDown: false) } } }
 
@@ -85,6 +89,7 @@ final class NotchController {
         model.room.mood = t.phase == .focus && t.isRunning ? .quiet : .awake
         model.room.lamp = NotchStyle.lampColour(t.phase)
         updateClocks()
+        onTimer?(events)
     }
 
     // MARK: Setup
@@ -235,6 +240,7 @@ final class NotchController {
         updateClocks()
         panel.ignoresMouseEvents = !(phase == .open && model.shapeRect(.open).contains(pointer))
         onPhaseChange?(phase)
+        if phase == .open { onOpen?() }
     }
 
     // MARK: Clocks

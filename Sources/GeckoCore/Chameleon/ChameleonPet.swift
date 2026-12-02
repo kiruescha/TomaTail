@@ -115,9 +115,10 @@ public final class ChameleonPet: SimulatedPet {
     }
 
     public var layers: [PetLayer] {
+        guard simulation.homeTrip != .home else { return [] }
         let pose = pose, look = look, painter = painter
         return [PetLayer(id: "chameleon", kind: .moving, bounds: painter.bounds(pose, look: look),
-                         drawLayer: windowsOn ? simulation.drawLayer : .top, version: frame,
+                         drawLayer: simulation.homeTrip.isInDoorway ? .menuBar : (windowsOn ? simulation.drawLayer : .top), version: frame,
                          paint: { painter.paint(pose, look: look, on: $0) })]
     }
 
@@ -155,6 +156,11 @@ public final class ChameleonPet: SimulatedPet {
     }
 
     public var statusLabel: String { simulation.state.rawValue }
+
+    public var homeTrip: HomeTrip { simulation.homeTrip }
+    public func goHome(door: Vec2) -> Bool { simulation.goHome(door: door); return true }
+    public func comeOut(door: Vec2, clearance: Double) { simulation.comeOut(door: door, clearance: clearance) }
+    public func settleAtHome(door: Vec2) { simulation.settleAtHome(door: door) }
 
     @discardableResult
     public func attend(to point: Vec2?) -> Bool {

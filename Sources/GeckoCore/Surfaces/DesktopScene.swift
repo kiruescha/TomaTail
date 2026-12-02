@@ -293,6 +293,8 @@ public enum DrawLayer: Hashable, Sendable {
     case above(UInt32)
     /// On the desktop: behind every window.
     case desktop
+    /// Climbing into or out of the notch: above the menu bar, under the notch.
+    case menuBar
 }
 
 extension SurfaceTracker {

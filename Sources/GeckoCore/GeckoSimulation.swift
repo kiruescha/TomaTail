@@ -120,6 +120,15 @@ public final class GeckoSimulation {
     private var stallTarget: Vec2?
     private var carriedRecently = 0.0
 
+    /// Where it is with respect to its home in the notch.
+    public private(set) var homeTrip: HomeTrip = .none
+    private var door = Vec2.zero
+    private var tripTime = 0.0
+    /// Out of the door but still walking to its first spot on the desktop.
+    private var steppingOut = false
+    /// The desktop without the way into the notch (restored after a trip).
+    private var desktopWorld: World?
+
     private var plan: BodyPlan
     private var rng: SeededRandom
     private var tailCurl: [Double]
@@ -170,6 +179,11 @@ public final class GeckoSimulation {
 
     public func setWorld(_ newWorld: World) {
         guard !newWorld.areas.isEmpty else { return }
+        if desktopWorld != nil {
+            desktopWorld = newWorld
+            world = World(areas: newWorld.areas + [corridor(door)])
+            return
+        }
         world = newWorld
         let margin = 0.5 * settings.length
         if !world.contains(locomotion.position, margin: 0) {
@@ -233,6 +247,127 @@ public final class GeckoSimulation {
         if behaviour.state != before { stateChanged() }
     }
 
+    // MARK: Home in the notch
+
+    /// The narrow way from the desktop up into the notch, above the door.
+    private func corridor(_ door: Vec2) -> Rect {
+        let L = settings.length
+        return Rect(x: door.x - 0.42 * L, y: door.y - 0.6 * L, width: 0.84 * L, height: 4.0 * L)
+    }
+
+    private func openCorridor() {
+        let base = desktopWorld ?? world
+        desktopWorld = base
+        world = World(areas: base.areas + [corridor(door)])
+    }
+
+    private func closeCorridor() {
+        if let base = desktopWorld { world = base }
+        desktopWorld = nil
+    }
+
+    /// Where it stands just below the door before climbing in.
+    private var doorstep: Vec2 { door - Vec2(0, 0.95 * settings.length) }
+
+    /// Walks (or runs, from far away) to the notch and climbs in under its
+    /// edge. `homeTrip` goes `.toDoor` → `.entering` → `.home`.
+    public func goHome(door: Vec2) {
+        guard homeTrip == .none || homeTrip == .leaving else { return }
+        self.door = door
+        tripTime = 0
+        steppingOut = false
+        if homeTrip == .leaving {
+            // Changed its mind on the way out: straight back in.
+            homeTrip = .entering
+            behaviour.travel(to: door + Vec2(0, 2.2 * settings.length), run: false, context: context(), rng: &rng)
+        } else {
+            homeTrip = .toDoor
+            isArriving = false
+            headToDoor()
+        }
+        stateChanged()
+    }
+
+    private func headToDoor() {
+        let far = locomotion.position.distance(to: doorstep) > 6 * settings.length
+        behaviour.travel(to: doorstep, run: far, context: context(), rng: &rng)
+    }
+
+    /// Comes out of the notch head first, climbs down onto the desktop and
+    /// has a look around. `homeTrip` goes `.leaving` → `.none`.
+    /// `clearance`: how far below the door something covers the screen (the
+    /// open notch panel), so it walks out from under it before stopping.
+    public func comeOut(door: Vec2, clearance: Double = 0) {
+        guard homeTrip == .home || homeTrip == .none else { return }
+        let L = settings.length
+        self.door = door
+        tripTime = 0
+        openCorridor()
+        locomotion.heading = -.pi / 2
+        surfaces.reset()
+        place(at: door + Vec2(0, 1.15 * L))
+        homeTrip = .leaving
+        let out = door - Vec2(rng.range(-0.7, 0.7) * L, clearance + rng.range(1.9, 2.6) * L)
+        behaviour.travel(to: world.nearestValidPoint(to: out, margin: 0.6 * L), run: false, context: context(), rng: &rng)
+        stateChanged()
+    }
+
+    /// Puts it at home at once (launching with the pet at home).
+    public func settleAtHome(door: Vec2) {
+        self.door = door
+        closeCorridor()
+        homeTrip = .home
+    }
+
+    private func updateTrip(_ dt: Double) {
+        if steppingOut, homeTrip == .none {
+            // Through the door; on to its spot, then a look around the place.
+            if behaviour.target == nil || behaviour.state == .grip || locomotion.speed < 0.05 * settings.length {
+                steppingOut = false
+                behaviour.arrived()
+                behaviour.force(.look, context: context(), rng: &rng)
+                stateChanged()
+            }
+            return
+        }
+        guard homeTrip != .none, homeTrip != .home else { return }
+        let L = settings.length
+        tripTime += dt
+        switch homeTrip {
+        case .toDoor:
+            if locomotion.position.distance(to: doorstep) < 0.35 * L {
+                openCorridor()
+                homeTrip = .entering
+                tripTime = 0
+                behaviour.travel(to: door + Vec2(0, 2.2 * L), run: false, context: context(), rng: &rng)
+                stateChanged()
+            } else if behaviour.target == nil || !behaviour.holdCourse {
+                // Something stopped it (it gave up, it fell): set off again.
+                headToDoor()
+                stateChanged()
+            }
+        case .entering:
+            // In once the tail tip is past the door.
+            if (bodyPoints.map(\.y).min() ?? 0) > door.y + 0.18 * L || tripTime > 8 {
+                homeTrip = .home
+                closeCorridor()
+                behaviour.arrived()
+                locomotion.halt()
+            } else if behaviour.target == nil {
+                behaviour.travel(to: door + Vec2(0, 2.2 * L), run: false, context: context(), rng: &rng)
+                stateChanged()
+            }
+        case .leaving:
+            if (bodyPoints.map(\.y).max() ?? 0) < door.y - 0.1 * L || tripTime > 8 {
+                homeTrip = .none
+                closeCorridor()
+                steppingOut = true
+            }
+        case .none, .home:
+            break
+        }
+    }
+
     /// Switches behaviour right away (preview tool, tests).
     public func force(_ s: BehaviourState) {
         behaviour.force(s, context: context(), rng: &rng)
@@ -277,9 +412,10 @@ public final class GeckoSimulation {
         carriedRecently = max(0, carriedRecently - rawDt)
         // Even when paused the gecko stays on its window if that moves.
         if let scene { applyScene(scene, dt: rawDt) } else if surfaces.scene != .empty || surfaces.surface != .desktop { surfaces.reset() }
-        guard !isPaused else { return }
+        guard !isPaused, homeTrip != .home else { return }
         defer {
-            checkCover(min(rawDt, 0.1))
+            updateTrip(min(rawDt, 0.1))
+            if homeTrip == .none { checkCover(min(rawDt, 0.1)) }
             keepOnScreen(min(rawDt, 0.1))
             unstick(min(rawDt, 0.1))
         }
@@ -726,4 +862,21 @@ public final class GeckoSimulation {
                          heading: Vec2.fromAngle(locomotion.heading + headYaw.value),
                          toeSpread: anim.toeSpread, padScale: anim.padScale)
     }
+}
+
+/// Where a pet is with respect to its home in the notch.
+public enum HomeTrip: Equatable, Sendable {
+    /// Out on the desktop.
+    case none
+    /// On its way to the door under the notch.
+    case toDoor
+    /// Climbing in under the notch's edge.
+    case entering
+    /// At home: not on the desktop at all.
+    case home
+    /// Coming out of the notch onto the desktop.
+    case leaving
+
+    /// Climbing through the door (drawn above the menu bar, under the notch).
+    public var isInDoorway: Bool { self == .entering || self == .leaving }
 }

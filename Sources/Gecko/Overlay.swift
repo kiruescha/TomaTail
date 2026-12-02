@@ -146,6 +146,8 @@ final class OverlayController {
         /// Directly behind another overlay window of ours (the pet's layer in
         /// front of this one), at that window's level.
         case behindOverlay(Int, floating: Bool)
+        /// Above the menu bar but under the notch (climbing into the notch).
+        case menuBar
     }
 
     /// Bumped by the caller whenever the window stack may have changed, so
@@ -199,6 +201,7 @@ final class OverlayController {
                 case .above(let id):
                     if let i = scene.index(of: id), i > 0 { .below(scene.windows[i - 1].id) } else { .above(id) }
                 case .desktop: .back
+                case .menuBar: .menuBar
                 }
                 var force = false
                 if let p = previous, p.layer == layer.drawLayer, p.window.isVisible {
@@ -234,6 +237,9 @@ final class OverlayController {
         case .behindOverlay(let number, let floating):
             w.level = floating ? .floating : .normal
             w.order(.below, relativeTo: number)
+        case .menuBar:
+            w.level = .statusBar
+            w.orderFrontRegardless()
         }
         w.placement = p
     }
@@ -261,7 +267,7 @@ final class OverlayController {
             if t < ov { return "should be above \(id), but is below it" }
             let between = stack[(ov + 1)..<t].filter { relevant.contains($0.id) }.map(\.id)
             return between.isEmpty ? nil : "above \(id), but \(between) in between"
-        case .desktop:
+        case .desktop, .menuBar:
             return nil
         }
     }

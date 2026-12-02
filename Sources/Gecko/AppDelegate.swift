@@ -25,8 +25,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notch = NotchController()
     private var notchDemo: NotchDemo?
     private var panelDemo: PanelDemo?
+    private var homeDemo: HomeDemo?
     private let dragDemo = DragDemo.requested ? DragDemo() : nil
     private var currentScreenID: CGDirectDisplayID?
+    /// When the pet goes home into the notch and comes out.
+    private var home = HomeCoordinator()
+    /// A pet chosen in the menu while the current one was out: it goes home
+    /// first, then this one comes out.
+    private var pendingPet: PetKind?
+    private var homeWasDrawn = false
     private var selfTest: SelfTest?
     /// `--pet gecko|spider` (self-test): overrides the saved choice without saving it.
     private let petOverride = SelfTest.requestedPet()
@@ -62,10 +69,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         clock.onFrame = { [weak self] dt in self?.frame(dt) }
         notch.start()
+        notch.onOpen = { [weak self] in self?.notchOpened() }
+        notch.onTimer = { [weak self] events in self?.timerChanged(events) }
+        notch.model.onRoomTap = { [weak self] in self?.roomTapped() }
+        notch.model.room.setActive(pet.kind)
+        // Every launch starts with the pet climbing out of its home (not in
+        // demos and self-tests, which script the pet themselves).
+        if !NotchDemo.requested, !PanelDemo.requested, !HomeDemo.requested, dragDemo == nil, trayDemo == nil, SelfTest.requestedDuration() == nil {
+            pet.settleAtHome(door: notch.model.layout.door)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                MainActor.assumeIsolated { self?.send(.comeOut) }
+            }
+        }
         if NotchDemo.requested {
             notchDemo = NotchDemo(notch: notch)
         } else if PanelDemo.requested {
             panelDemo = PanelDemo(notch: notch)
+        } else if HomeDemo.requested {
+            pet.settleAtHome(door: notch.model.layout.door)
+            homeDemo = HomeDemo(notch: notch) { [weak self] in self?.send(.comeOut) }
         }
         observeSystem()
         apply(settings)
@@ -113,11 +135,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Frame loop
 
     private func frame(_ dt: Double) {
+        if pet.homeTrip == .home {
+            atHomeFrame(dt)
+            return
+        }
+        homeWasDrawn = false
         let cursor = selfTest?.syntheticCursor(dt: dt, screens: screens)
             ?? cursorTracker.sample(dt: dt, gecko: pet.focus, screens: screens)
         selfTest?.syntheticWindows(dt: dt, screens: screens)
         var scene: DesktopScene?
-        if settings.interactsWithWindows && dragDemo == nil {
+        if settings.interactsWithWindows && dragDemo == nil && homeDemo == nil {
             let down = NSEvent.pressedMouseButtons & 1 != 0
             let riding = gecko?.simulation.surface ?? (pet as? SpiderPet)?.homeSurface ?? .desktop
             scene = windowTracker.update(dt: dt, riding: riding, mouseDown: down || selfTest?.dragging == true,
@@ -139,8 +166,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dragDemo?.frame(dt: dt, tray: tray, pet: pet)
         notchDemo?.frame(dt: dt)
         panelDemo?.frame(dt: dt)
+        homeDemo?.frame(dt: dt)
         let trayBusy = tray.frame(dt: dt, pet: pet, overlay: overlay, layerID: layers.first?.id)
-        let demo = notchDemo != nil || dragDemo != nil || panelDemo != nil
+        updateHome(dt: dt, cursor: cursor, trayBusy: trayBusy)
+        let demo = notchDemo != nil || dragDemo != nil || panelDemo != nil || homeDemo != nil
         let activity = trayBusy || demo ? .active : pet.activity
         clock.setActivity(activity)
         followPetWithClock()
@@ -149,10 +178,107 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Keeps the display link on the display under the pet (the gecko's head).
     private func followPetWithClock() {
-        let head = gecko?.head ?? pet.focus
+        let head = pet.homeTrip == .none ? (gecko?.head ?? pet.focus) : notch.model.layout.door - Vec2(0, 2)
         guard let s = screens.first(where: { $0.frame.contains(head) }), s.id != currentScreenID else { return }
         currentScreenID = s.id
         clock.start(on: s.screen)
+    }
+
+    // MARK: Home in the notch
+
+    private var door: Vec2 { notch.model.layout.door }
+
+    /// The pet is at home: nothing of it on the desktop; the frame clock
+    /// stops (nothing moves), the notch's room shows it instead.
+    private func atHomeFrame(_ dt: Double) {
+        if !homeWasDrawn {
+            homeWasDrawn = true
+            overlay.render([], screens: screens)
+            tray.setVisible(false)
+            notch.model.room.isOut = false
+            if let next = pendingPet {
+                pendingPet = nil
+                switchPet(to: next)
+                pet.settleAtHome(door: door)
+                notch.model.room.setActive(next)
+                send(.comeOut)
+                return
+            }
+        }
+        homeDemo?.frame(dt: dt)
+        let demo = notchDemo != nil || dragDemo != nil || panelDemo != nil || homeDemo != nil
+        if !demo, selfTest == nil {
+            clock.stop()
+            currentScreenID = nil
+        } else {
+            followPetWithClock()  // demos and self-tests keep ticking
+            selfTest?.recordFrame(dt: dt, activity: .calm, label: "home")
+        }
+    }
+
+    /// Out on the desktop: has anyone paid it attention? Time to go home?
+    private var lastTrip: HomeTrip = .none
+    private var tripClock = 0.0
+
+    private func updateHome(dt: Double, cursor: CursorInput?, trayBusy: Bool) {
+        tripClock += dt
+        if pet.homeTrip != lastTrip || (ProcessInfo.processInfo.environment["HOME_TRACE"] != nil && Int(tripClock * 4) != Int((tripClock - dt) * 4)) {
+            if ProcessInfo.processInfo.environment["HOME_TRACE"] != nil {
+                print(String(format: "%.2f trip %@ state %@ at (%.0f, %.0f)", tripClock, "\(pet.homeTrip)", pet.statusLabel, pet.focus.x, pet.focus.y))
+            }
+            lastTrip = pet.homeTrip
+        }
+        home.homeDelay = notch.model.homeDelay > 0 ? Double(notch.model.homeDelay) * 60 : nil
+        let L = settings.size.length
+        let near = cursor.map { $0.position.distance(to: pet.focus) < 3 * L && $0.stillTime < 3 } ?? false
+        if let cmd = home.update(dt: dt, trip: pet.homeTrip, attention: near || trayBusy) { send(cmd) }
+    }
+
+    private func notchOpened() {
+        if let cmd = home.notchOpened(trip: pet.homeTrip) { send(cmd) }
+    }
+
+    private func roomTapped() {
+        if let cmd = home.tappedInRoom(trip: pet.homeTrip) { send(cmd) }
+    }
+
+    private func timerChanged(_ events: [PomodoroEvent]) {
+        let t = notch.model.timer
+        if let cmd = home.timer(events, phase: t.phase, running: t.isRunning, trip: pet.homeTrip) { send(cmd) }
+    }
+
+    private func send(_ cmd: HomeCoordinator.Command) {
+        switch cmd {
+        case .goHome:
+            pet.goHome(door: door)
+        case .comeOut:
+            guard settings.isVisible else { return }
+            notch.model.room.isOut = true
+            tray.setVisible(true)
+            let open = notch.model.phase == .open
+            pet.comeOut(door: door, clearance: open ? Double(NotchModel.openSize.height) - Double(notch.model.notchSize.height) : 0)
+            homeWasDrawn = false
+            currentScreenID = nil
+            frame(0)  // restarts the clock
+        }
+    }
+
+    /// A different pet was chosen in the menu: the one outside goes home,
+    /// and the new one comes out of the notch.
+    private func changePet(to kind: PetKind) {
+        notch.model.room.setActive(kind)
+        switch pet.homeTrip {
+        case .home:
+            switchPet(to: kind)
+            pet.settleAtHome(door: door)
+            send(.comeOut)
+        case .none, .toDoor, .entering, .leaving:
+            if pet.goHome(door: door) {
+                pendingPet = kind
+            } else {
+                switchPet(to: kind)
+            }
+        }
     }
 
     // MARK: Settings
@@ -168,12 +294,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings = new
         settings.save()
         menu?.settings = new
-        if switching { switchPet(to: new.pet) }
+        if switching { changePet(to: new.pet) }
         // The chameleon matches colours exactly with Screen Recording: asked
         // once, when it is first chosen (never during a self-test).
         if pet.kind == .chameleon, selfTest == nil, SelfTest.requestedDuration() == nil { ColourSampler.requestAccess() }
         pet.configure(length: settings.size.length, speedMultiplier: settings.speed.multiplier)
-        pet.followsCursor = new.followsCursor && notchDemo == nil && dragDemo == nil && panelDemo == nil
+        pet.followsCursor = new.followsCursor && notchDemo == nil && dragDemo == nil && panelDemo == nil && !HomeDemo.requested
         overlay.setVisible(new.isVisible)
         tray.setVisible(new.isVisible)
         if new.isVisible {
