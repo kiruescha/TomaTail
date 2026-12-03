@@ -18,16 +18,16 @@ Requirements: macOS 14 or newer, Xcode 15+ (or the Xcode command line tools with
 swift build                      # compile everything
 swift test                       # core unit tests (needs full Xcode for XCTest)
 swift run Gecko                  # run straight from the terminal
-scripts/make-app.sh && open build/Gecko.app   # proper menu bar app bundle
+scripts/make-app.sh && open build/Tomatail.app   # proper menu bar app bundle
 swift run gecko-preview preview 12           # render PNG previews into ./preview
 swift run gecko-preview preview --states     # one close-up contact sheet per behaviour state,
                                              # plus cursor-*.png and window-*.png scenarios
 swift run -c release gecko-preview - --bench # cost of painting one frame
 swift run -c release gecko-preview preview --spider   # spider close-ups, web build stages, torn web, window web
-build/Gecko.app/Contents/MacOS/Gecko --selftest 60 --pet spider [--fast-build 8] [--finished-web] [--synthetic-cursor] [--snapshot DIR]
-build/Gecko.app/Contents/MacOS/Gecko --selftest 20 [--seed N]  # timing/CPU/window report, then quits
-build/Gecko.app/Contents/MacOS/Gecko --selftest 30 --synthetic-cursor  # same, with a scripted pointer
-build/Gecko.app/Contents/MacOS/Gecko --selftest 30 --synthetic-windows # same, with a scripted test window
+build/Tomatail.app/Contents/MacOS/Tomatail --selftest 60 --pet spider [--fast-build 8] [--finished-web] [--synthetic-cursor] [--snapshot DIR]
+build/Tomatail.app/Contents/MacOS/Tomatail --selftest 20 [--seed N]  # timing/CPU/window report, then quits
+build/Tomatail.app/Contents/MacOS/Tomatail --selftest 30 --synthetic-cursor  # same, with a scripted pointer
+build/Tomatail.app/Contents/MacOS/Tomatail --selftest 30 --synthetic-windows # same, with a scripted test window
 ```
 
 Quit from the gecko icon in the menu bar.
@@ -36,7 +36,7 @@ Quit from the gecko icon in the menu bar.
 
 ```bash
 brew install create-dmg          # once
-scripts/make-dmg.sh              # build/Gecko.dmg: drag Gecko onto Applications
+scripts/make-dmg.sh              # build/Tomatail.dmg: drag Tomatail onto Applications
 GECKO_VERSION=0.2.0 scripts/make-dmg.sh   # with a version number
 ```
 
@@ -48,9 +48,9 @@ Without that the .dmg works, but on first launch macOS asks people to allow it
 in System Settings › Privacy & Security › Open Anyway.
 
 **GitHub:** pushing a tag like `v0.2.0` runs `.github/workflows/release.yml`,
-which tests, builds `Gecko.dmg` and attaches it to a **draft** release; publish
+which tests, builds `Tomatail.dmg` and attaches it to a **draft** release; publish
 the draft to make it public. The permanent download link is
-`https://github.com/<owner>/<repo>/releases/latest/download/Gecko.dmg`.
+`https://github.com/<owner>/<repo>/releases/latest/download/Tomatail.dmg`.
 Signing and notarization in CI turn on when the secrets listed at the top of
 the workflow are added; until then the build is ad-hoc signed.
 
@@ -86,7 +86,7 @@ Xcode for its catalog editor, or edit the JSON).
   the app and lists the languages in Info.plist. macOS picks the language from
   your list; System Settings › General › Language & Region › Applications can
   set Gecko to another one. To try one quickly:
-  `build/Gecko.app/Contents/MacOS/Gecko -AppleLanguages "(de)"`.
+  `build/Tomatail.app/Contents/MacOS/Tomatail -AppleLanguages "(de)"`.
 - **Adding a language:** add it in Xcode's catalog editor (or add its entries
   to the JSON), translate until `sync-strings.sh` shows nothing missing, and
   rebuild. Plurals use the catalog's plural variations (see "%lld items").

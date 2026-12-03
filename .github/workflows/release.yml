@@ -1,10 +1,10 @@
-# Builds Gecko.dmg and attaches it to a GitHub Release.
+# Builds Tomatail.dmg and attaches it to a GitHub Release.
 #
 # Runs when a version tag is pushed:
 #   git tag v0.2.0 && git push origin v0.2.0
 # The release is created as a draft; publish it on GitHub when it looks right.
 # The download link that always points at the newest published release:
-#   https://github.com/<owner>/<repo>/releases/latest/download/Gecko.dmg
+#   https://github.com/<owner>/<repo>/releases/latest/download/Tomatail.dmg
 # ("Run workflow" on the Actions tab builds a .dmg artifact without a release.)
 #
 # Signing and notarization are optional. With none of these secrets set the
@@ -77,7 +77,7 @@ jobs:
       - name: Test
         run: swift test
 
-      - name: Build Gecko.dmg
+      - name: Build Tomatail.dmg
         env:
           GECKO_VERSION: ${{ steps.version.outputs.version }}
           GECKO_BUILD: ${{ github.run_number }}
@@ -88,14 +88,14 @@ jobs:
           # No signing secret: ad-hoc, never a stray certificate on the runner.
           export GECKO_SIGN_IDENTITY="${GECKO_SIGN_IDENTITY:--}"
           scripts/make-dmg.sh
-          shasum -a 256 build/Gecko.dmg | tee build/Gecko.dmg.sha256
+          shasum -a 256 build/Tomatail.dmg | tee build/Tomatail.dmg.sha256
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Gecko-${{ steps.version.outputs.version }}
+          name: Tomatail-${{ steps.version.outputs.version }}
           path: |
-            build/Gecko.dmg
-            build/Gecko.dmg.sha256
+            build/Tomatail.dmg
+            build/Tomatail.dmg.sha256
 
       - name: Draft GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -105,18 +105,18 @@ jobs:
         run: |
           NOTES="$RUNNER_TEMP/notes.md"
           {
-            echo "Download **Gecko.dmg**, open it and drag Gecko onto Applications."
+            echo "Download **Tomatail.dmg**, open it and drag Tomatail onto Applications."
             echo
             echo "Requires macOS 14 or newer (Apple Silicon and Intel)."
             if [ "$SIGNED" != "true" ]; then
               echo
               echo "This build is not notarized by Apple yet. The first time, macOS will say it can't check the app:"
-              echo "open **System Settings › Privacy & Security**, scroll down and click **Open Anyway** next to Gecko."
+              echo "open **System Settings › Privacy & Security**, scroll down and click **Open Anyway** next to Tomatail."
             fi
           } > "$NOTES"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" build/Gecko.dmg build/Gecko.dmg.sha256 --clobber
+            gh release upload "$GITHUB_REF_NAME" build/Tomatail.dmg build/Tomatail.dmg.sha256 --clobber
           else
-            gh release create "$GITHUB_REF_NAME" build/Gecko.dmg build/Gecko.dmg.sha256 \
-              --draft --title "Gecko ${{ steps.version.outputs.version }}" --notes-file "$NOTES"
+            gh release create "$GITHUB_REF_NAME" build/Tomatail.dmg build/Tomatail.dmg.sha256 \
+              --draft --title "Tomatail ${{ steps.version.outputs.version }}" --notes-file "$NOTES"
           fi

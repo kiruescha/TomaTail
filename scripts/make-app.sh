@@ -1,6 +1,9 @@
 #!/bin/bash
-# Builds Gecko.app (menu bar app, no Dock icon) into ./build and signs it.
-# Usage: scripts/make-app.sh [debug|release]   then: open build/Gecko.app
+# Builds Tomatail.app (menu bar app, no Dock icon) into ./build and signs it.
+# Usage: scripts/make-app.sh [debug|release]   then: open build/Tomatail.app
+# (The Swift package and its product are still called Gecko inside; the bundle
+# identifier stays dev.gecko.desktop-companion so settings, the tray folder and
+# the Accessibility grant carry over.)
 #
 # Optional environment:
 #   GECKO_VERSION=1.2.0      version shown in Finder/About (default 0.1.0)
@@ -22,10 +25,10 @@ fi
 swift build -c "$CONFIG" --product Gecko ${ARCHS[@]+"${ARCHS[@]}"}
 BIN="$(swift build -c "$CONFIG" --show-bin-path ${ARCHS[@]+"${ARCHS[@]}"})/Gecko"
 
-APP=build/Gecko.app
-rm -rf "$APP"
+APP=build/Tomatail.app
+rm -rf "$APP" build/Gecko.app  # old name
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/Gecko"
+cp "$BIN" "$APP/Contents/MacOS/Tomatail"
 # App icon: Icon/AppIcon.icns, made from Icon/AppIcon-1024.png by
 # scripts/make-icon.sh. Swap the PNG for a new drawing and rerun that script.
 cp Icon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
@@ -40,15 +43,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Gecko</string>
+  <key>CFBundleName</key><string>Tomatail</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key>
   <array>
 $LANGS
   </array>
-  <key>CFBundleDisplayName</key><string>Gecko</string>
+  <key>CFBundleDisplayName</key><string>Tomatail</string>
   <key>CFBundleIdentifier</key><string>dev.gecko.desktop-companion</string>
-  <key>CFBundleExecutable</key><string>Gecko</string>
+  <key>CFBundleExecutable</key><string>Tomatail</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>

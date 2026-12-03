@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Gecko.app and packs it into build/Gecko.dmg: a window with the app
+# Builds Tomatail.app and packs it into build/Tomatail.dmg: a window with the app
 # and an Applications shortcut to drag it onto.
 #
 #   scripts/make-dmg.sh                 # build, sign, pack
@@ -29,21 +29,21 @@ fi
 export GECKO_UNIVERSAL="${GECKO_UNIVERSAL:-1}"
 scripts/make-app.sh release
 
-APP=build/Gecko.app
-DMG=build/Gecko.dmg
+APP=build/Tomatail.app
+DMG=build/Tomatail.dmg
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/"
 rm -f "$DMG"
 
 ARGS=(
-  --volname "Gecko"
+  --volname "Tomatail"
   --volicon Icon/AppIcon.icns
   --window-pos 200 120
   --window-size 540 360
   --icon-size 112
-  --icon "Gecko.app" 140 170
-  --hide-extension "Gecko.app"
+  --icon "Tomatail.app" 140 170
+  --hide-extension "Tomatail.app"
   --app-drop-link 400 170
   --no-internet-enable
 )
