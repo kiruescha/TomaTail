@@ -49,15 +49,19 @@ the workflow are added; until then the build is ad-hoc signed.
 ## App icon
 
 `Icon/AppIcon-1024.png` is the source and `Icon/AppIcon.icns` goes into the app.
-The current one is a placeholder: the real gecko painter on a macOS-style tile
-(`scripts/make-icon.sh --placeholder` redraws it). To use a new drawing, export
-a 1024×1024 PNG with transparency, artwork inside the centred 824×824 rounded
-square (100 px clear margin; macOS does not round it for you), then:
+The icon is Kirill's chameleon; his original export is kept in
+`Icon/source/chameleon-original.png`. It came with its own rounded tile and a
+margin, so `scripts/fit-icon.swift` cut the tile out and redrew it on Apple's
+grid: 1024 canvas, 824×824 squircle (100 px margin), fully opaque, soft shadow.
+Matching Apple's shape keeps macOS 26+ from putting the icon in a grey frame.
 
 ```bash
-scripts/make-icon.sh ~/Desktop/my-icon.png   # copies it in, rebuilds the .icns
+scripts/make-icon.sh --fit ~/Desktop/new.png  # art with its own tile + margin
+scripts/make-icon.sh ~/Desktop/ready.png      # already on Apple's grid, as is
 scripts/make-app.sh
 ```
+
+`scripts/make-icon.sh --placeholder` redraws the old gecko placeholder.
 
 ## Languages
 

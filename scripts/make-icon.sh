@@ -3,6 +3,10 @@
 #
 #   scripts/make-icon.sh                     # from Icon/AppIcon-1024.png
 #   scripts/make-icon.sh ~/Desktop/new.png   # use a new drawing (copied in)
+#   scripts/make-icon.sh --fit ~/Desktop/new.png   # art with its own rounded
+#                                            # tile and a margin (e.g. from
+#                                            # ChatGPT): cut out and fitted to
+#                                            # Apple's grid by fit-icon.swift
 #   scripts/make-icon.sh --placeholder       # re-render the gecko placeholder
 #
 # A drawing for the icon: 1024x1024 PNG with transparency. For the macOS look,
@@ -12,7 +16,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SRC=Icon/AppIcon-1024.png
-if [ "${1:-}" = "--placeholder" ]; then
+if [ "${1:-}" = "--fit" ]; then
+  swift scripts/fit-icon.swift "$2" "$SRC"
+elif [ "${1:-}" = "--placeholder" ]; then
   swift run -c release gecko-preview Icon --icon
 elif [ -n "${1:-}" ]; then
   cp "$1" "$SRC"
