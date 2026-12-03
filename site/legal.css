@@ -1,0 +1,18 @@
+:root{color-scheme:light dark;--bg:light-dark(#fbfaf6,#0c0c0d);--ink:light-dark(#141414,#f3f2ee);--mute:light-dark(#5d5b55,#a6a49d);--line:light-dark(#e6e3da,#26262a);--hi:light-dark(#fff3c4,#4a3d0c)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+header,main,footer{max-width:760px;margin:0 auto;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+header{padding-block:20px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);max-width:none}
+header a{display:flex;align-items:center;gap:9px;font-weight:800;font-size:18px;text-decoration:none;color:inherit;letter-spacing:-.02em}
+header img{width:28px;height:28px}
+main{padding-block:40px 64px}
+h1{font-size:clamp(30px,5vw,42px);letter-spacing:-.025em;line-height:1.1;margin:0 0 8px}
+h2{font-size:20px;letter-spacing:-.01em;margin:36px 0 8px}
+h3{font-size:17px;margin:22px 0 6px}
+p,li{color:var(--ink)}
+.muted{color:var(--mute);font-size:14px}
+a{color:inherit}
+address{font-style:normal}
+mark{background:var(--hi);color:inherit;padding:0 3px;border-radius:3px}
+footer{border-top:1px solid var(--line);padding-block:24px;font-size:14px;color:var(--mute);display:flex;flex-wrap:wrap;gap:12px 20px;max-width:none}
+footer a{text-decoration:none}
