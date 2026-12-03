@@ -6,16 +6,34 @@ A little pet for your Mac that lives in the notch. It walks around your desktop,
 
 ## What it does
 
-- **A pet on your desktop.** Choose a gecko or a chameleon. It wanders, naps, climbs onto windows and rides along when you drag them, and creeps up on your pointer to pounce. It never takes clicks away from your apps.
-- **A home in the notch.** Move the pointer to the notch and it opens. Your pet goes home after a while and comes back out when you call it.
-- **A Pomodoro timer.** Start a focus session from the notch. The pet sleeps at home while you work and comes out to play on your break.
-- **A tray for files.** Drop files or pictures on the pet (or on the notch) and drag them back out when you need them.
-- **A chameleon that blends in.** It slowly takes on the colours of whatever it sits on.
-- **English, German and Russian.**
+### Your pet
+
+Pick a **gecko** or a **chameleon**. Your pet wanders around the desktop, looks around, naps and stretches. It never gets in the way of your clicks.
+
+- **It notices your pointer.** It freezes, creeps closer and watches it. Hold the pointer still and it pounces. The chameleon catches it with its tongue instead. Flick the mouse fast and the pet runs off.
+- **It lives on your windows.** It climbs onto them and rides along when you drag them. Shake a window hard and it falls off. It also hides behind windows and peeks out.
+- **It follows you to other desktops.** Swipe to another Space and it walks in from the side.
+- **The chameleon blends in.** It slowly takes on the colour of whatever it sits on.
+
+![The chameleon on blue, orange and green backgrounds](docs/screenshots/chameleon-colours.png)
+
+### A home in the notch
+
+Move the pointer to the notch and it opens. If you leave your pet alone for a while, it goes home on its own; you choose how long, or never. Tap its room to call it home or let it out. On Macs without a notch, the same panel sits at the top of the screen.
+
+### Pomodoro timer
+
+Start a focus session right from the notch: 25/5, 50/10 or 15/3 minutes, with a long break after a few rounds. While you work, the pet sleeps at home and peeks out in the last minute. On your break it comes out to play. The notch shows the time left, and a sound plays when a phase ends.
+
+### File tray
+
+Drop files or pictures on your pet, or into the notch, and it holds on to them. Drag them back out whenever you need them. They stay on a little shelf in the notch. Hold ⌥ while dragging one out to take it off the shelf too.
 
 ![Files kept on the shelf in the notch](docs/screenshots/notch-tray.jpg)
 
-![The chameleon on blue, orange and green backgrounds](docs/screenshots/chameleon-colours.png)
+### Settings and languages
+
+All settings live in the notch, in three tabs: Pet, Timer and Tray. The app speaks English, German and Russian.
 
 ## Install
 
