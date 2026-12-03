@@ -1,4 +1,6 @@
-# Tomatail
+<p align="center"><img src="Icon/AppIcon-1024.png" width="128" alt="Tomatail icon"></p>
+
+<h1 align="center">Tomatail</h1>
 
 A little pet for your Mac that lives in the notch. It walks around your desktop, climbs on your windows, watches your mouse pointer, keeps your Pomodoro timer and holds on to files for you.
 
