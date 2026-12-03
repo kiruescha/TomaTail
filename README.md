@@ -52,3 +52,11 @@ scripts/make-app.sh && open build/Tomatail.app
 ```
 
 How it is built, the test and preview tools, and the release steps are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+## License
+
+Tomatail is free and open source under the [MIT License](LICENSE): you can use, change and share it, as long as you keep the copyright notice. It comes with no warranty.
+
+The notch shape is adapted from [DynamicNotchKit](https://github.com/MrKai77/DynamicNotchKit) (MIT); see [ThirdPartyNotices.md](ThirdPartyNotices.md).
+
+Tomatail is an independent project and isn't affiliated with Apple. Mac and macOS are trademarks of Apple Inc.
