@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Menu bar app: no Dock icon, no main window. (The .app bundle also sets
         // LSUIElement; this covers running the bare executable with `swift run`.)
         NSApp.setActivationPolicy(.accessory)
+        PaintedChameleon.install()
         if let dir = NotchGallery.requestedDirectory() {
             NotchGallery.render(to: dir)
             exit(0)

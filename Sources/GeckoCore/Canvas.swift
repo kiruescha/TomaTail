@@ -129,6 +129,10 @@ public protocol GeckoCanvas {
     func shadowed(offset: Vec2, blur: Double, color: RGBA, _ content: () -> Void)
     /// Fills `path` with a radial gradient from `inner` at `center` to `outer` at `radius`.
     func fill(_ path: GPath, center: Vec2, radius: Double, inner: RGBA, outer: RGBA)
+    /// Draws a bitmap mapped into the world by `transform` (image pixels,
+    /// origin top-left, y down → world), optionally clipped to a polygon
+    /// (one triangle of a deforming mesh).
+    func draw(_ image: PetImage, transform: Affine2, clip: [Vec2]?)
 }
 
 /// Fallbacks for canvases without the richer operations (they draw flat).
@@ -137,4 +141,45 @@ public extension GeckoCanvas {
     func fillBlurred(_ path: GPath, color: RGBA, radius: Double) { fill(path, color: color) }
     func shadowed(offset: Vec2, blur: Double, color: RGBA, _ content: () -> Void) { content() }
     func fill(_ path: GPath, center: Vec2, radius: Double, inner: RGBA, outer: RGBA) { fill(path, color: outer) }
+    func draw(_ image: PetImage, transform: Affine2, clip: [Vec2]?) {}
+}
+
+/// A bitmap the canvas backend can draw (painted art). GeckoCore only knows
+/// its size; the backend keeps its own decoded form in `backing`.
+public final class PetImage: @unchecked Sendable {
+    public let width: Int
+    public let height: Int
+    public let backing: AnyObject
+    public init(width: Int, height: Int, backing: AnyObject) {
+        self.width = width
+        self.height = height
+        self.backing = backing
+    }
+}
+
+/// 2D affine map: p' = (a x + c y + tx, b x + d y + ty).
+public struct Affine2: Sendable, Equatable {
+    public var a, b, c, d, tx, ty: Double
+    public init(a: Double, b: Double, c: Double, d: Double, tx: Double, ty: Double) {
+        self.a = a; self.b = b; self.c = c; self.d = d; self.tx = tx; self.ty = ty
+    }
+    /// The map whose columns are `x` and `y` and which sends `origin` to `at`.
+    public init(x: Vec2, y: Vec2, sending origin: Vec2 = .zero, to at: Vec2) {
+        a = x.x; b = x.y; c = y.x; d = y.y
+        tx = at.x - (a * origin.x + c * origin.y)
+        ty = at.y - (b * origin.x + d * origin.y)
+    }
+    public func apply(_ p: Vec2) -> Vec2 { Vec2(a * p.x + c * p.y + tx, b * p.x + d * p.y + ty) }
+    /// The affine map sending triangle `from` onto triangle `to` (nil when degenerate).
+    public static func mapping(_ from: (Vec2, Vec2, Vec2), to: (Vec2, Vec2, Vec2)) -> Affine2? {
+        let u1 = from.1 - from.0, u2 = from.2 - from.0
+        let p1 = to.1 - to.0, p2 = to.2 - to.0
+        let det = u1.x * u2.y - u2.x * u1.y
+        guard abs(det) > 1e-9 else { return nil }
+        // M = P · U⁻¹, U = [u1 u2]
+        let i00 = u2.y / det, i01 = -u2.x / det, i10 = -u1.y / det, i11 = u1.x / det
+        let a = p1.x * i00 + p2.x * i10, c = p1.x * i01 + p2.x * i11
+        let b = p1.y * i00 + p2.y * i10, d = p1.y * i01 + p2.y * i11
+        return Affine2(x: Vec2(a, b), y: Vec2(c, d), sending: from.0, to: to.0)
+    }
 }

@@ -32,6 +32,12 @@ if args.contains("--icon") {
     renderAppIcon(to: out)
     exit(0)
 }
+if args.contains("--mesh") {
+    let i = args.firstIndex(of: "--mesh")!
+    let secs = i + 1 < args.count ? Double(args[i + 1]) ?? 14 : 14
+    renderMeshPreviews(to: out.appendingPathComponent("mesh", isDirectory: true), seconds: secs)
+    exit(0)
+}
 if args.contains("--chameleon") {
     renderChameleonPreviews(to: out.appendingPathComponent("chameleon", isDirectory: true))
     exit(0)

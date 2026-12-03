@@ -32,6 +32,8 @@ cp "$BIN" "$APP/Contents/MacOS/Tomatail"
 # App icon: Icon/AppIcon.icns, made from Icon/AppIcon-1024.png by
 # scripts/make-icon.sh. Swap the PNG for a new drawing and rerun that script.
 cp Icon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# The painted chameleon's mesh rig (Art/ChameleonRig/make_mesh_rig.py).
+cp -R Art/ChameleonRig/mesh "$APP/Contents/Resources/ChameleonMesh"
 # Languages: the String Catalog compiles into one <lang>.lproj per language
 # (Localizable.strings + .stringsdict for plurals). macOS picks the language
 # from the user's list, or from System Settings > General > Language & Region

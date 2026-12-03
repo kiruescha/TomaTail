@@ -39,6 +39,10 @@ public final class ChameleonPet: SimulatedPet {
     public let kind = PetKind.chameleon
     public let habitat = Habitat.freeRoam
     public var painter = ChameleonPainter()
+    /// The painted, mesh-deformed look (nil: the vector painter). New
+    /// chameleons start with `ChameleonPet.paintedRig`, set once by the app.
+    public var meshPainter: ChameleonMeshPainter?
+    nonisolated(unsafe) public static var paintedRig: ChameleonMeshRig?
     public var tuning = Tuning()
     public private(set) var look = ChameleonLook()
     private var pose: GeckoPose
@@ -78,6 +82,7 @@ public final class ChameleonPet: SimulatedPet {
 
     public init(simulation: GeckoSimulation, seed: UInt64 = 0xCAFE) {
         self.simulation = simulation
+        meshPainter = Self.paintedRig.map { ChameleonMeshPainter(rig: $0) }
         rng = SeededRandom(seed: seed ^ 0x5EED)
         simulation.gaitOverride = .crawl
         simulation.tongueInsteadOfLunge = true
@@ -117,8 +122,13 @@ public final class ChameleonPet: SimulatedPet {
     public var layers: [PetLayer] {
         guard simulation.homeTrip != .home else { return [] }
         let pose = pose, look = look, painter = painter
+        let drawLayer: DrawLayer = simulation.homeTrip.isInDoorway ? .menuBar : (windowsOn ? simulation.drawLayer : .top)
+        if let mesh = meshPainter {
+            return [PetLayer(id: "chameleon", kind: .moving, bounds: mesh.bounds(pose, look: look),
+                             drawLayer: drawLayer, version: frame, paint: { mesh.paint(pose, look: look, on: $0) })]
+        }
         return [PetLayer(id: "chameleon", kind: .moving, bounds: painter.bounds(pose, look: look),
-                         drawLayer: simulation.homeTrip.isInDoorway ? .menuBar : (windowsOn ? simulation.drawLayer : .top), version: frame,
+                         drawLayer: drawLayer, version: frame,
                          paint: { painter.paint(pose, look: look, on: $0) })]
     }
 
