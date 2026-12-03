@@ -31,6 +31,8 @@ final class PetRoom: ObservableObject {
     @Published private(set) var active: PetKind
     /// True while it is out on the desktop (the room is empty then).
     @Published var isOut = false
+    /// On its way in or out (the room says so).
+    @Published var trip: HomeTrip = .none
     @Published var mood: Mood = .awake { didSet { if mood != oldValue { applySpeed() } } }
     /// The latest drawing of the room, and where the pet's head is (SwiftUI
     /// coordinates, y down) for the sleeping "z".
@@ -184,27 +186,27 @@ struct PetRoomView: View {
             if dropTargeted {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(tint, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                VStack(spacing: 4) {
-                    Image(systemName: "tray.and.arrow.down.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                    Text("Отпусти: \(room.name.lowercased()) заберёт")
-                        .font(NotchStyle.rounded(11.5, .semibold))
-                }
-                .foregroundStyle(tint)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(Capsule().fill(Color.black.opacity(0.6)))
             }
-            if room.isOut {
-                VStack(spacing: 6) {
-                    Image(systemName: "arrow.up.forward")
-                        .font(.system(size: 13, weight: .bold))
+            // One caption at a time: a drop beats a walk, a walk beats "out".
+            if let caption {
+                VStack(spacing: 5) {
+                    Image(systemName: caption.symbol)
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(tint)
-                    Text("\(room.name) гуляет")
+                    Text(caption.text)
                         .font(NotchStyle.rounded(12, .semibold))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(.white.opacity(dropTargeted ? 0.95 : 0.7))
+                        .multilineTextAlignment(.center)
                 }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Capsule().fill(Color.black.opacity(dropTargeted ? 0.6 : 0)))
                 .transition(.opacity)
+                .id(caption.text)
             }
+            DoorButton(isOut: room.isOut || room.trip == .leaving, busy: [.toDoor, .entering].contains(room.trip),
+                       name: room.name, tint: tint)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .padding(7)
         }
         .frame(width: room.size.width, height: room.size.height)
         // Soft shade along the walls, so the room has some depth.
@@ -216,6 +218,55 @@ struct PetRoomView: View {
         .animation(.easeInOut(duration: 0.25), value: room.isOut)
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: shelf.count)
         .animation(.easeOut(duration: 0.15), value: dropTargeted)
+        .animation(.easeInOut(duration: 0.2), value: room.trip)
+        .contentShape(Rectangle())
+        .help(room.isOut ? "Нажми, чтобы позвать \(room.name.lowercased()) домой" : "Нажми, чтобы выпустить \(room.name.lowercased())")
+    }
+
+    private var caption: (symbol: String, text: String)? {
+        let name = room.name
+        if dropTargeted {
+            return room.isOut ? ("tray.and.arrow.down.fill", "Отпусти — передам \(Self.dative(name))")
+                              : ("tray.and.arrow.down.fill", "Отпусти: \(name.lowercased()) заберёт")
+        }
+        switch room.trip {
+        case .toDoor, .entering: return ("house.fill", "\(name) идёт домой")
+        case .leaving: return ("arrow.up.forward", "\(name) выходит")
+        default: break
+        }
+        return room.isOut ? ("arrow.up.forward", "\(name) гуляет") : nil
+    }
+
+    /// «геккону», «хамелеону», «пауку».
+    static func dative(_ name: String) -> String {
+        let n = name.lowercased()
+        return n.hasSuffix("н") || n.hasSuffix("к") ? n + "у" : n
+    }
+}
+
+/// The little button in the room's corner: call the pet home, or let it out.
+private struct DoorButton: View {
+    let isOut: Bool
+    let busy: Bool
+    let name: String
+    let tint: Color
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: isOut ? "house.fill" : "arrow.up.forward")
+                .font(.system(size: 9.5, weight: .bold))
+            if hover {
+                Text(isOut ? "Позвать домой" : "Выпустить")
+                    .font(NotchStyle.rounded(10.5, .semibold))
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+            }
+        }
+        .foregroundStyle(busy ? .white.opacity(0.35) : .white.opacity(0.9))
+        .padding(.horizontal, hover ? 8 : 6).frame(height: 20)
+        .background(Capsule().fill(hover ? tint.opacity(0.3) : Color.black.opacity(0.45)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+        .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { hover = h } }
     }
 }
 

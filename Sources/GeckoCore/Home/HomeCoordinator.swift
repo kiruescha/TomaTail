@@ -53,9 +53,14 @@ public struct HomeCoordinator: Sendable {
         return .comeOut
     }
 
-    /// The pet was tapped in the notch's room.
+    /// The pet's room in the notch was tapped: out on the desktop, it is
+    /// called home; at home, it is let out.
     public func tappedInRoom(trip: HomeTrip) -> Command? {
-        trip == .home ? .comeOut : nil
+        switch trip {
+        case .home: .comeOut
+        case .none, .leaving: .goHome
+        case .toDoor, .entering, .peeking: nil
+        }
     }
 
     /// The timer changed (`running`: it is counting now).

@@ -11,6 +11,8 @@ enum NotchStyle {
     static let secondary = Color.white.opacity(0.55)
     static let tertiary = Color.white.opacity(0.32)
     static let fill = Color.white.opacity(0.1)
+    /// Margins and gaps in the open notch (Apple's 8-point grid).
+    static let margin: CGFloat = 16
 
     static func tint(_ phase: PomodoroPhase) -> Color {
         switch phase {
@@ -66,7 +68,7 @@ struct OpenPanel: View {
                     SettingsView(model: model)
                         .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 } else {
-                    HStack(alignment: .center, spacing: 16) {
+                    HStack(alignment: .center, spacing: NotchStyle.margin) {
                         PetRoomView(room: room, tint: tint, shelf: model.shelf, dropTargeted: model.dropTargeted,
                                     dragItem: { model.dragItem?($0) }, onRemove: { model.onShelfRemove?($0) })
                             .onTapGesture { model.onRoomTap?() }
@@ -78,7 +80,9 @@ struct OpenPanel: View {
             .frame(maxHeight: .infinity)
             .padding(.bottom, 14)
         }
-        .padding(.horizontal, model.radii(.open).top + 14)
+        // 16 pt from the panel's visible edge on both sides (the shape's
+        // outward top corners take `radii.top` of its frame).
+        .padding(.horizontal, model.radii(.open).top + NotchStyle.margin)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: model.showsSettings)
         // The whole open notch takes files: they go on the tray. (Not in
         // rendered previews, which can't draw the drop target's AppKit view.)
@@ -138,7 +142,7 @@ private struct TimerSection: View {
     var body: some View {
         let t = model.timer
         let tint = NotchStyle.tint(t.phase)
-        HStack(spacing: 18) {
+        HStack(spacing: NotchStyle.margin) {
             TimerDial(remaining: t.remaining(at: model.now), progress: t.progress(at: model.now),
                       label: NotchStyle.name(t.phase).lowercased(), tint: tint, dimmed: t.isPaused)
                 .frame(width: 122, height: 122)
@@ -149,22 +153,25 @@ private struct TimerSection: View {
                     NextUp(timer: t)
                 }
                 RoundPips(timer: t, now: model.now, tint: tint)
-                HStack(spacing: 12) {
+                // Spread across the column, so it ends on the right margin.
+                HStack(spacing: 0) {
                     CircleButton(symbol: t.isIdle ? "arrow.counterclockwise" : "stop.fill",
                                  title: t.isIdle ? "Сброс" : "Стоп", tint: .white, filled: false) { model.stop() }
                         .disabled(t.isIdle && t.round == 1 && t.phase == .focus)
                         .opacity(t.isIdle && t.round == 1 && t.phase == .focus ? 0.4 : 1)
+                    Spacer(minLength: 8)
                     CircleButton(symbol: t.isRunning ? "pause.fill" : "play.fill",
                                  title: t.isRunning ? "Пауза" : (t.isPaused ? "Дальше" : "Старт"), tint: tint, filled: true) {
                         model.playPause()
                     }
-                    CircleButton(symbol: "forward.end.fill", title: "Пропустить", tint: .white, filled: false, small: true) {
+                    Spacer(minLength: 8)
+                    CircleButton(symbol: "forward.end.fill", title: "Пропустить", tint: .white, filled: false) {
                         model.skip()
                     }
                     .opacity(t.isIdle ? 0 : 1)
                 }
             }
-            .frame(width: 196, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -215,9 +222,10 @@ private struct PresetRow: View {
                     Text(preset.name)
                         .font(NotchStyle.rounded(12, .semibold).monospacedDigit())
                         .foregroundStyle(on ? tint : .white.opacity(0.75))
-                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)
                         .background(Capsule().fill(on ? tint.opacity(0.2) : NotchStyle.fill))
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -260,7 +268,8 @@ private struct RoundPips: View {
                         Capsule().fill(NotchStyle.focus).frame(width: g.size.width * fill)
                     }
                 }
-                .frame(width: 26, height: 4)
+                .frame(maxWidth: .infinity)
+                .frame(height: 4)
             }
         }
     }

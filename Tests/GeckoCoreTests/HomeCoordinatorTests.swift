@@ -27,6 +27,8 @@ final class HomeCoordinatorTests: XCTestCase {
         // Hovering the notch in focus doesn't let it out; tapping it does.
         XCTAssertNil(h.notchOpened(trip: .home))
         XCTAssertEqual(h.tappedInRoom(trip: .home), .comeOut)
+        XCTAssertEqual(h.tappedInRoom(trip: .none), .goHome)
+        XCTAssertNil(h.tappedInRoom(trip: .entering))
         XCTAssertEqual(h.timer([.finished(.focus), .started(.shortBreak)], phase: .shortBreak, running: true, trip: .home), .comeOut)
         // A break is its time out: no going home on the idle timer.
         for _ in 0..<2000 { XCTAssertNil(h.update(dt: 1, trip: .none, attention: false)) }

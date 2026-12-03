@@ -221,6 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateHome(dt: dt, cursor: cursor, trayBusy: trayBusy)
         let doorway = pet.homeTrip.isInDoorway
         if notch.model.doorOpen != doorway { notch.model.doorOpen = doorway }
+        if notch.model.room.trip != pet.homeTrip { notch.model.room.trip = pet.homeTrip }
         let demo = notchDemo != nil || dragDemo != nil || panelDemo != nil || homeDemo != nil || reactionsDemo != nil
         let activity = trayBusy || demo ? .active : pet.activity
         clock.setActivity(activity)
@@ -256,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !homeWasDrawn {
             homeWasDrawn = true
             overlay.render([], screens: screens)
+            notch.model.room.trip = .home
             tray.setVisible(false)
             notch.model.room.isOut = false
             if let next = pendingPet {
