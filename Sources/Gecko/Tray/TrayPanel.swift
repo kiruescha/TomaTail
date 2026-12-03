@@ -229,7 +229,7 @@ final class TrayView: NSView, NSDraggingSource {
         let clearAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
             .foregroundColor: f.clearHovered ? NSColor.controlAccentColor : NSColor.secondaryLabelColor]
-        let clear = "Clear" as NSString
+        let clear = String(localized: "Clear", comment: "Button: empty the tray") as NSString
         let cs = clear.size(withAttributes: clearAttrs)
         clear.draw(at: CGPoint(x: f.clear.midX - cs.width / 2, y: f.clear.midY - cs.height / 2), withAttributes: clearAttrs)
 

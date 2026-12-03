@@ -338,7 +338,7 @@ final class TrayController {
         }
         lastFan = (rect, hit, clear, grip)
         let n = items.count
-        return TrayScene.Fan(rect: rect.cg, title: n == 1 ? "1 item" : "\(n) items", cells: cells, clear: clear.cg,
+        return TrayScene.Fan(rect: rect.cg, title: String(localized: "\(n) items", comment: "Header of the tray fan; has plural forms"), cells: cells, clear: clear.cg,
                              clearHovered: clear.contains(mouse), grip: grip.cg, tail: spot.point.cg)
     }
 

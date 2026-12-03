@@ -191,14 +191,14 @@ private struct GalleryFrame: View {
     private func menuBar(height: Double) -> some View {
         HStack(spacing: 18) {
             Image(systemName: "apple.logo").font(.system(size: 14, weight: .medium))
-            Text("Finder").fontWeight(.bold)
-            Text("Файл")
-            Text("Правка")
-            Text("Вид")
+            Text(verbatim: "Finder").fontWeight(.bold)
+            Text(verbatim: "Файл")
+            Text(verbatim: "Правка")
+            Text(verbatim: "Вид")
             Spacer()
             Image(systemName: "wifi")
             Image(systemName: "battery.75percent")
-            Text("Ср 2 дек.  19:40")
+            Text(verbatim: "Ср 2 дек.  19:40")
         }
         .font(.system(size: 13, weight: .medium))
         .foregroundStyle(.white)

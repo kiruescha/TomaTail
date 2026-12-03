@@ -11,12 +11,23 @@ APP=build/Gecko.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Gecko"
+# Languages: the String Catalog compiles into one <lang>.lproj per language
+# (Localizable.strings + .stringsdict for plurals). macOS picks the language
+# from the user's list, or from System Settings > General > Language & Region
+# > Applications. Keep the catalog current with scripts/sync-strings.sh.
+xcrun xcstringstool compile Localization/Localizable.xcstrings --output-directory "$APP/Contents/Resources"
+LANGS="$(cd "$APP/Contents/Resources" && for d in *.lproj; do printf '    <string>%s</string>\n' "${d%.lproj}"; done)"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>Gecko</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+$LANGS
+  </array>
   <key>CFBundleDisplayName</key><string>Gecko</string>
   <key>CFBundleIdentifier</key><string>dev.gecko.desktop-companion</string>
   <key>CFBundleExecutable</key><string>Gecko</string>

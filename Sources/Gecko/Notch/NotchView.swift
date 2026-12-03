@@ -37,9 +37,9 @@ final class NotchModel: ObservableObject {
         case pet, timer, tray
         var title: String {
             switch self {
-            case .pet: "Питомец"
-            case .timer: "Таймер"
-            case .tray: "Лоток"
+            case .pet: String(localized: "Pet", comment: "Settings tab")
+            case .timer: String(localized: "Timer", comment: "Settings tab")
+            case .tray: String(localized: "Tray", comment: "Settings tab: files dropped on the pet")
             }
         }
     }
@@ -116,7 +116,7 @@ final class NotchModel: ObservableObject {
     /// Width of each side of the compact notch, beside the camera.
     static let compactEar: CGFloat = 58
     static let homeDelays = [5, 10, 20, 30, 0]
-    static func homeDelayTitle(_ m: Int) -> String { m == 0 ? "никогда" : "\(m) мин" }
+    static func homeDelayTitle(_ m: Int) -> String { m == 0 ? String(localized: "never", comment: "The pet never goes home on its own") : NotchStyle.minutes(Double(m) * 60) }
 
     init(layout: NotchLayout, room: PetRoom? = nil) {
         self.layout = layout

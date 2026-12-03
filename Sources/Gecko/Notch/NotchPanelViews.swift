@@ -33,10 +33,24 @@ enum NotchStyle {
 
     static func name(_ phase: PomodoroPhase) -> String {
         switch phase {
-        case .focus: "Фокус"
-        case .shortBreak: "Перерыв"
-        case .longBreak: "Длинный перерыв"
+        case .focus: String(localized: "Focus", comment: "Pomodoro phase, as a title")
+        case .shortBreak: String(localized: "Break", comment: "Pomodoro phase, as a title")
+        case .longBreak: String(localized: "Long Break", comment: "Pomodoro phase, as a title")
         }
+    }
+
+    /// The phase's name inside a sentence or on the dial: "short break".
+    static func inlineName(_ phase: PomodoroPhase) -> String {
+        switch phase {
+        case .focus: String(localized: "focus", comment: "Pomodoro phase inside a sentence and on the dial")
+        case .shortBreak: String(localized: "break", comment: "Pomodoro phase inside a sentence and on the dial")
+        case .longBreak: String(localized: "long break", comment: "Pomodoro phase inside a sentence and on the dial")
+        }
+    }
+
+    /// "25 min".
+    static func minutes(_ seconds: TimeInterval) -> String {
+        String(localized: "\(Int(seconds / 60)) min", comment: "A number of minutes, short")
     }
 
     static func digits(_ seconds: TimeInterval) -> String {
@@ -107,11 +121,11 @@ struct OpenPanel: View {
                 HStack(spacing: 4) {
                     TomatoGlyph().frame(width: 12, height: 12)
                         .saturation(timer.completedToday > 0 ? 1 : 0.2)
-                    Text("\(timer.completedToday)")
+                    Text(verbatim: "\(timer.completedToday)")
                         .font(NotchStyle.rounded(12, .semibold).monospacedDigit())
                         .foregroundStyle(timer.completedToday > 0 ? NotchStyle.secondary : NotchStyle.tertiary)
                 }
-                .help("Помидоров сегодня")
+                .help(Text("Pomodoros today", comment: "Tooltip on the tomato counter"))
                 Button { model.showsSettings.toggle() } label: {
                     Image(systemName: model.showsSettings ? "xmark" : "slider.horizontal.3")
                         .font(.system(size: 11, weight: .bold))
@@ -128,10 +142,16 @@ struct OpenPanel: View {
     }
 
     private func statusLine(_ t: PomodoroTimer) -> String {
-        if model.showsSettings { return "Настройки" }
-        if t.isIdle { return t.phase == .focus ? "Готов к фокусу" : "\(NotchStyle.name(t.phase)) ждёт" }
-        let round = "раунд \(t.round) из \(t.settings.rounds)"
-        return t.isPaused ? "Пауза · \(round)" : "\(NotchStyle.name(t.phase)) · \(round)"
+        if model.showsSettings { return String(localized: "Settings", comment: "Notch header while the settings show") }
+        if t.isIdle {
+            switch t.phase {
+            case .focus: return String(localized: "Ready to focus", comment: "Notch header, timer idle")
+            case .shortBreak: return String(localized: "Break is ready", comment: "Notch header, timer idle")
+            case .longBreak: return String(localized: "Long break is ready", comment: "Notch header, timer idle")
+            }
+        }
+        let round = String(localized: "round \(t.round) of \(t.settings.rounds)", comment: "Notch header, after “Focus · ” or “Paused · ”")
+        return (t.isPaused ? String(localized: "Paused", comment: "Notch header") : NotchStyle.name(t.phase)) + " · " + round
     }
 }
 
@@ -144,7 +164,7 @@ private struct TimerSection: View {
         let tint = NotchStyle.tint(t.phase)
         HStack(spacing: NotchStyle.margin) {
             TimerDial(remaining: t.remaining(at: model.now), progress: t.progress(at: model.now),
-                      label: NotchStyle.name(t.phase).lowercased(), tint: tint, dimmed: t.isPaused)
+                      label: NotchStyle.inlineName(t.phase), tint: tint, dimmed: t.isPaused)
                 .frame(width: 122, height: 122)
             VStack(alignment: .leading, spacing: 12) {
                 if t.isIdle {
@@ -156,16 +176,16 @@ private struct TimerSection: View {
                 // Spread across the column, so it ends on the right margin.
                 HStack(spacing: 0) {
                     CircleButton(symbol: t.isIdle ? "arrow.counterclockwise" : "stop.fill",
-                                 title: t.isIdle ? "Сброс" : "Стоп", tint: .white, filled: false) { model.stop() }
+                                 title: t.isIdle ? "Reset" : "Stop", tint: .white, filled: false) { model.stop() }
                         .disabled(t.isIdle && t.round == 1 && t.phase == .focus)
                         .opacity(t.isIdle && t.round == 1 && t.phase == .focus ? 0.4 : 1)
                     Spacer(minLength: 8)
                     CircleButton(symbol: t.isRunning ? "pause.fill" : "play.fill",
-                                 title: t.isRunning ? "Пауза" : (t.isPaused ? "Дальше" : "Старт"), tint: tint, filled: true) {
+                                 title: t.isRunning ? "Pause" : (t.isPaused ? "Resume" : "Start"), tint: tint, filled: true) {
                         model.playPause()
                     }
                     Spacer(minLength: 8)
-                    CircleButton(symbol: "forward.end.fill", title: "Пропустить", tint: .white, filled: false) {
+                    CircleButton(symbol: "forward.end.fill", title: "Skip", tint: .white, filled: false) {
                         model.skip()
                     }
                     .opacity(t.isIdle ? 0 : 1)
@@ -241,9 +261,9 @@ private struct NextUp: View {
         let next: PomodoroPhase = timer.phase == .focus
             ? (timer.round >= timer.settings.rounds ? .longBreak : .shortBreak) : .focus
         HStack(spacing: 5) {
-            Text("Дальше")
+            Text("Next", comment: "Before the phase that comes next, e.g. “Next  short break · 5 min”")
                 .foregroundStyle(NotchStyle.tertiary)
-            Text("\(NotchStyle.name(next).lowercased()) · \(Int(timer.settings.duration(of: next) / 60)) мин")
+            Text(verbatim: NotchStyle.inlineName(next) + " · " + NotchStyle.minutes(timer.settings.duration(of: next)))
                 .foregroundStyle(NotchStyle.secondary)
         }
         .font(NotchStyle.rounded(12, .medium))
@@ -279,7 +299,7 @@ private struct RoundPips: View {
 /// fill with a thin ring, the symbol in the tint.
 private struct CircleButton: View {
     let symbol: String
-    let title: String
+    let title: LocalizedStringResource
     let tint: Color
     var filled: Bool
     var small = false
@@ -297,7 +317,7 @@ private struct CircleButton: View {
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.plain)
-        .help(title)
+        .help(Text(title))
         .onHover { hover = $0 }
         .scaleEffect(hover ? 1.06 : 1)
         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hover)
@@ -368,33 +388,34 @@ private struct PetSettings: View {
     var body: some View {
         let a = model.app
         Columns {
-            PickerRow(title: "Питомец", options: PetKind.available.map { PetRoom.name(of: $0) },
+            PickerRow(title: "Pet", options: PetKind.available.map { PetRoom.name(of: $0) },
                       selected: PetKind.available.firstIndex(of: a.pet) ?? 0, width: 74) { i in
                 model.changeApp { $0.pet = PetKind.available[i] }
             }
-            PickerRow(title: "Размер", options: ["S", "M", "L"],
+            PickerRow(title: "Size", options: ["S", "M", "L"],
                       selected: AppSettings.Size.allCases.firstIndex(of: a.size) ?? 1, width: 30) { i in
                 model.changeApp { $0.size = AppSettings.Size.allCases[i] }
             }
-            PickerRow(title: "Скорость", options: ["Тихо", "Обычно", "Живо"],
+            PickerRow(title: "Speed", options: [String(localized: "Calm", comment: "Pet speed"), String(localized: "Normal", comment: "Pet speed"),
+                                                 String(localized: "Lively", comment: "Pet speed")],
                       selected: AppSettings.Speed.allCases.firstIndex(of: a.speed) ?? 1, width: 52) { i in
                 model.changeApp { $0.speed = AppSettings.Speed.allCases[i] }
             }
-            PickerRow(title: "Домой через", options: NotchModel.homeDelays.map { $0 == 0 ? "∞" : "\($0)" },
+            PickerRow(title: "Home after", options: NotchModel.homeDelays.map { $0 == 0 ? "∞" : "\($0)" },
                       selected: NotchModel.homeDelays.firstIndex(of: model.homeDelay) ?? 1, width: 26) { i in
                 model.homeDelay = NotchModel.homeDelays[i]
             }
-            .help("Через сколько минут без внимания питомец сам уходит домой")
+            .help(Text("Minutes without attention before the pet goes home on its own", comment: "Tooltip on “Home after”"))
         } right: {
-            ToggleRow(title: "Следит за курсором", on: a.followsCursor) { v in model.changeApp { $0.followsCursor = v } }
-            ToggleRow(title: "Ходит по окнам", on: a.interactsWithWindows) { v in model.changeApp { $0.interactsWithWindows = v } }
-            ToggleRow(title: "Виден на экране", on: a.isVisible) { v in model.changeApp { $0.isVisible = v } }
+            ToggleRow(title: "Follows the pointer", on: a.followsCursor) { v in model.changeApp { $0.followsCursor = v } }
+            ToggleRow(title: "Walks on windows", on: a.interactsWithWindows) { v in model.changeApp { $0.interactsWithWindows = v } }
+            ToggleRow(title: "Visible on screen", on: a.isVisible) { v in model.changeApp { $0.isVisible = v } }
             if a.pet == .chameleon {
-                ActionRow(title: "Точный цвет хамелеона", action: model.hasScreenAccess ? nil : "Разрешить") {
+                ActionRow(title: "Exact chameleon colors", action: model.hasScreenAccess ? nil : "Allow") {
                     model.onRequestScreenAccess?()
                 }
             } else {
-                ActionRow(title: "Окна точнее", action: model.hasAccessibility ? nil : "Разрешить") {
+                ActionRow(title: "Precise window tracking", action: model.hasAccessibility ? nil : "Allow") {
                     model.onRequestAccessibility?()
                 }
             }
@@ -408,22 +429,22 @@ private struct TimerSettings: View {
     var body: some View {
         let s = model.timer.settings
         Columns {
-            StepperRow(title: "Фокус", value: Int(s.focus / 60), unit: "мин", range: 5...120, step: 5) { v in
+            StepperRow(title: "Focus", value: Int(s.focus / 60), minutes: true, range: 5...120, step: 5) { v in
                 model.edit { $0.focus = Double(v) * 60 }
             }
-            StepperRow(title: "Перерыв", value: Int(s.shortBreak / 60), unit: "мин", range: 1...30, step: 1) { v in
+            StepperRow(title: "Break", value: Int(s.shortBreak / 60), minutes: true, range: 1...30, step: 1) { v in
                 model.edit { $0.shortBreak = Double(v) * 60 }
             }
-            StepperRow(title: "Длинный перерыв", value: Int(s.longBreak / 60), unit: "мин", range: 5...60, step: 5) { v in
+            StepperRow(title: "Long break", value: Int(s.longBreak / 60), minutes: true, range: 5...60, step: 5) { v in
                 model.edit { $0.longBreak = Double(v) * 60 }
             }
-            StepperRow(title: "Раундов до длинного", value: s.rounds, unit: "", range: 2...8, step: 1) { v in
+            StepperRow(title: "Rounds to long break", value: s.rounds, minutes: false, range: 2...8, step: 1) { v in
                 model.edit { $0.rounds = v }
             }
         } right: {
-            ToggleRow(title: "Перерыв начинается сам", on: s.autoStartBreaks) { v in model.edit { $0.autoStartBreaks = v } }
-            ToggleRow(title: "Фокус начинается сам", on: s.autoStartFocus) { v in model.edit { $0.autoStartFocus = v } }
-            ToggleRow(title: "Звук в конце фазы", on: s.sound) { v in model.edit { $0.sound = v } }
+            ToggleRow(title: "Breaks start on their own", on: s.autoStartBreaks) { v in model.edit { $0.autoStartBreaks = v } }
+            ToggleRow(title: "Focus starts on its own", on: s.autoStartFocus) { v in model.edit { $0.autoStartFocus = v } }
+            ToggleRow(title: "Sound when a phase ends", on: s.sound) { v in model.edit { $0.sound = v } }
         }
     }
 }
@@ -434,16 +455,16 @@ private struct TraySettings: View {
     var body: some View {
         let n = model.shelf.count
         Columns {
-            ActionRow(title: n == 0 ? "Лоток пуст" : "На лотке: \(n)", action: n == 0 ? nil : "Очистить") {
+            ActionRow(title: n == 0 ? "The tray is empty" : "On the tray: \(n)", action: n == 0 ? nil : "Clear") {
                 model.onClearTray?()
             }
-            ActionRow(title: "Буфер обмена на питомца", action: "Положить") { model.onTakeClipboard?() }
+            ActionRow(title: "Clipboard onto the pet", action: "Put") { model.onTakeClipboard?() }
         } right: {
-            ToggleRow(title: "Убирать после перетаскивания", on: model.removesAfterDragOut) { v in
+            ToggleRow(title: "Remove after dragging out", on: model.removesAfterDragOut) { v in
                 model.removesAfterDragOut = v
                 model.onRemovesAfterDragOutChange?(v)
             }
-            Text("Брось файл на питомца или в чёлку. С ⌥ при перетаскивании наоборот.")
+            Text("Drop a file on the pet or into the notch. Hold ⌥ while dragging out to do the opposite.", comment: "Hint under the tray settings")
                 .font(NotchStyle.rounded(11))
                 .foregroundStyle(NotchStyle.tertiary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -454,7 +475,7 @@ private struct TraySettings: View {
 
 /// A title and a segmented picker.
 private struct PickerRow: View {
-    let title: String
+    let title: LocalizedStringResource
     let options: [String]
     let selected: Int
     var width: CGFloat = 26
@@ -474,8 +495,8 @@ private struct PickerRow: View {
 
 /// A title and a small button (or nothing when there's nothing to do).
 private struct ActionRow: View {
-    let title: String
-    let action: String?
+    let title: LocalizedStringResource
+    let action: LocalizedStringResource?
     let run: () -> Void
 
     var body: some View {
@@ -504,9 +525,10 @@ private struct ActionRow: View {
 }
 
 private struct StepperRow: View {
-    let title: String
+    let title: LocalizedStringResource
     let value: Int
-    let unit: String
+    /// Shows the value as minutes ("25 min") rather than a bare number.
+    let minutes: Bool
     let range: ClosedRange<Int>
     let step: Int
     let set: (Int) -> Void
@@ -519,7 +541,7 @@ private struct StepperRow: View {
             Spacer(minLength: 4)
             mini("minus") { set(max(range.lowerBound, value - step)) }
                 .opacity(value <= range.lowerBound ? 0.35 : 1)
-            Text(unit.isEmpty ? "\(value)" : "\(value) \(unit)")
+            Text(verbatim: minutes ? NotchStyle.minutes(Double(value) * 60) : "\(value)")
                 .font(NotchStyle.rounded(12, .semibold).monospacedDigit())
                 .foregroundStyle(.white)
                 .frame(width: 48)
@@ -543,7 +565,7 @@ private struct StepperRow: View {
 }
 
 private struct ToggleRow: View {
-    let title: String
+    let title: LocalizedStringResource
     let on: Bool
     let set: (Bool) -> Void
 
@@ -553,7 +575,7 @@ private struct ToggleRow: View {
                 .font(NotchStyle.rounded(12, .medium))
                 .foregroundStyle(.white.opacity(0.85))
             Spacer()
-            Toggle("", isOn: Binding(get: { on }, set: set))
+            Toggle(isOn: Binding(get: { on }, set: set)) { Text(title) }
                 .toggleStyle(NotchSwitch())
                 .labelsHidden()
         }

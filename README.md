@@ -32,6 +32,30 @@ build/Gecko.app/Contents/MacOS/Gecko --selftest 30 --synthetic-windows # same, w
 
 Quit from the gecko icon in the menu bar.
 
+## Languages
+
+English, German and Russian. All text the app shows is in one String Catalog,
+`Localization/Localizable.xcstrings` (English is the source; open the file in
+Xcode for its catalog editor, or edit the JSON).
+
+- **In code:** write English. `Text("…")`, `.help(Text("…"))`, a
+  `LocalizedStringResource` parameter, or `String(localized: "…", comment: "…")`
+  for plain strings (menu titles, AppKit). `Text(verbatim:)` for text that
+  should not be translated. Never build a sentence from a pet's name: German
+  articles and Russian endings change with the pet, so each pet gets whole
+  sentences in `Sources/Gecko/PetText.swift`.
+- **`scripts/sync-strings.sh`** has the Swift compiler list every localizable
+  string (as Xcode does on build), merges them into the catalog, and prints
+  what each language is missing and what is stale.
+- **`scripts/make-app.sh`** compiles the catalog into `<lang>.lproj` folders in
+  the app and lists the languages in Info.plist. macOS picks the language from
+  your list; System Settings › General › Language & Region › Applications can
+  set Gecko to another one. To try one quickly:
+  `build/Gecko.app/Contents/MacOS/Gecko -AppleLanguages "(de)"`.
+- **Adding a language:** add it in Xcode's catalog editor (or add its entries
+  to the JSON), translate until `sync-strings.sh` shows nothing missing, and
+  rebuild. Plurals use the catalog's plural variations (see "%lld items").
+
 ## Architecture
 
 | Module | What it does | Depends on |

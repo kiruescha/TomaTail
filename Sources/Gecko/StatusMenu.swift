@@ -38,36 +38,30 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     // Rebuilt each time it opens so the titles are current. Only quick
-    // actions here: every setting lives in the notch ("Настройки…").
+    // actions here: every setting lives in the notch ("Settings…").
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let name = PetRoom.name(of: settings.pet)
-        let accusative = Self.accusative(name)
-        menu.addItem(action(settings.isVisible ? "Спрятать \(accusative)" : "Показать \(accusative)", #selector(toggleVisible), key: "g"))
-        let pause = action(isPaused ? "Пусть снова ходит" : "Замереть на месте", #selector(togglePause))
+        let pet = settings.pet
+        menu.addItem(action(settings.isVisible ? PetText.hide(pet) : PetText.show(pet), #selector(toggleVisible), key: "g"))
+        let pause = action(isPaused ? String(localized: "Walk Again", comment: "Menu item: the paused pet moves again")
+                                    : String(localized: "Hold Still", comment: "Menu item: pause the pet where it is"), #selector(togglePause))
         pause.isEnabled = settings.isVisible
         menu.addItem(pause)
-        let home = action(petIsHome() ? "Выпустить из чёлки" : "Позвать домой", #selector(homeToggle))
+        let home = action(petIsHome() ? String(localized: "Let Out of the Notch", comment: "Menu item") : String(localized: "Call Home", comment: "Menu item: the pet walks back to its home in the notch"), #selector(homeToggle))
         home.isEnabled = settings.isVisible
         menu.addItem(home)
         menu.addItem(.separator())
         menu.addItem(action(timerPlayTitle(), #selector(timerPlayPause), key: "p"))
-        let stop = action("Остановить таймер", #selector(timerStop))
+        let stop = action(String(localized: "Stop Timer", comment: "Menu item"), #selector(timerStop))
         stop.isEnabled = !timerIsIdle()
         menu.addItem(stop)
         menu.addItem(.separator())
-        let take = action("Положить буфер обмена на \(accusative)", #selector(takeClipboard))
+        let take = action(PetText.putClipboard(pet), #selector(takeClipboard))
         take.isEnabled = settings.isVisible
         menu.addItem(take)
         menu.addItem(.separator())
-        menu.addItem(action("Настройки…", #selector(openSettings), key: ","))
-        menu.addItem(action("Выйти", #selector(quit), key: "q"))
-    }
-
-    /// «геккона», «хамелеона», «паука».
-    static func accusative(_ name: String) -> String {
-        let n = name.lowercased()
-        return n.hasSuffix("н") || n.hasSuffix("к") ? n + "а" : n
+        menu.addItem(action(String(localized: "Settings…", comment: "Menu item"), #selector(openSettings), key: ","))
+        menu.addItem(action(String(localized: "Quit", comment: "Menu item"), #selector(quit), key: "q"))
     }
 
     private func action(_ title: String, _ sel: Selector, key: String = "") -> NSMenuItem {

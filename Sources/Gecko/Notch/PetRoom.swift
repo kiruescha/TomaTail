@@ -18,11 +18,7 @@ final class PetRoom: ObservableObject {
     }
 
     nonisolated static func name(of kind: PetKind) -> String {
-        switch kind {
-        case .gecko: "Геккон"
-        case .chameleon: "Хамелеон"
-        case .spider: "Паук"
-        }
+        PetText.name(kind)
     }
 
     /// Room size in points.
@@ -220,27 +216,20 @@ struct PetRoomView: View {
         .animation(.easeOut(duration: 0.15), value: dropTargeted)
         .animation(.easeInOut(duration: 0.2), value: room.trip)
         .contentShape(Rectangle())
-        .help(room.isOut ? "Нажми, чтобы позвать \(room.name.lowercased()) домой" : "Нажми, чтобы выпустить \(room.name.lowercased())")
+        .help(room.isOut ? PetText.clickToCallHome(room.active) : PetText.clickToLetOut(room.active))
     }
 
     private var caption: (symbol: String, text: String)? {
-        let name = room.name
+        let pet = room.active
         if dropTargeted {
-            return room.isOut ? ("tray.and.arrow.down.fill", "Отпусти — передам \(Self.dative(name))")
-                              : ("tray.and.arrow.down.fill", "Отпусти: \(name.lowercased()) заберёт")
+            return ("tray.and.arrow.down.fill", room.isOut ? PetText.dropToPassOn(pet) : PetText.dropToTake(pet))
         }
         switch room.trip {
-        case .toDoor, .entering: return ("house.fill", "\(name) идёт домой")
-        case .leaving: return ("arrow.up.forward", "\(name) выходит")
+        case .toDoor, .entering: return ("house.fill", PetText.goingHome(pet))
+        case .leaving: return ("arrow.up.forward", PetText.goingOut(pet))
         default: break
         }
-        return room.isOut ? ("arrow.up.forward", "\(name) гуляет") : nil
-    }
-
-    /// «геккону», «хамелеону», «пауку».
-    static func dative(_ name: String) -> String {
-        let n = name.lowercased()
-        return n.hasSuffix("н") || n.hasSuffix("к") ? n + "у" : n
+        return room.isOut ? ("arrow.up.forward", PetText.isOut(pet)) : nil
     }
 }
 
@@ -257,7 +246,7 @@ private struct DoorButton: View {
             Image(systemName: isOut ? "house.fill" : "arrow.up.forward")
                 .font(.system(size: 9.5, weight: .bold))
             if hover {
-                Text(isOut ? "Позвать домой" : "Выпустить")
+                Text(isOut ? "Call Home" : "Let Out", comment: "Door button in the pet's room in the notch")
                     .font(NotchStyle.rounded(10.5, .semibold))
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
@@ -278,7 +267,7 @@ struct SleepZ: View {
             ZStack {
                 ForEach(0..<3, id: \.self) { i in
                     let u = (t / 2.4 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
-                    Text("z")
+                    Text(verbatim: "z")
                         .font(.system(size: 7 + 3 * u, weight: .bold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.55 * sin(.pi * u)))
                         .offset(x: 6 * u + 2 * sin(6 * u), y: -16 * u)
@@ -302,7 +291,7 @@ private struct ShelfRow: View {
                 ShelfCard(item: item, dragItem: dragItem, onRemove: onRemove)
             }
             if items.count > 4 {
-                Text("+\(items.count - 4)")
+                Text(verbatim: "+\(items.count - 4)")
                     .font(NotchStyle.rounded(11, .semibold).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.7))
                     .padding(.horizontal, 6).padding(.vertical, 3)

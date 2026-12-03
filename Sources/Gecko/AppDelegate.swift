@@ -124,8 +124,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.model.onShelfRemove = { [weak self] id in self?.tray.store.remove([id], reason: "cross on a card in the notch") }
         refreshShelf()
         menu.timerPlayTitle = { [weak self] in
-            guard let t = self?.notch.model.timer else { return "Начать фокус" }
-            return t.isRunning ? "Пауза" : t.isPaused ? "Продолжить таймер" : (t.phase == .focus ? "Начать фокус" : "Начать перерыв")
+            let start = String(localized: "Start Focus", comment: "Menu item")
+            guard let t = self?.notch.model.timer else { return start }
+            return t.isRunning ? String(localized: "Pause Timer", comment: "Menu item")
+                : t.isPaused ? String(localized: "Resume Timer", comment: "Menu item")
+                : (t.phase == .focus ? start : String(localized: "Start Break", comment: "Menu item"))
         }
         menu.timerIsIdle = { [weak self] in self?.notch.model.timer.isIdle ?? true }
         menu.onTimerPlayPause = { [weak self] in self?.notch.model.playPause() }

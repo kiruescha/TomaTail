@@ -312,9 +312,9 @@ final class NotchController {
         guard model.phase != .open else { return }
         if p == .focus {
             let next = t.phase
-            model.bannerTitle = "Помидор готов · \(NotchStyle.name(next).lowercased()) \(Int(t.settings.duration(of: next) / 60)) мин"
+            model.bannerTitle = String(localized: "Pomodoro done · \(NotchStyle.inlineName(next)), \(NotchStyle.minutes(t.settings.duration(of: next)))", comment: "Banner when a focus phase ends: what comes next, e.g. “short break, 5 min”")
         } else {
-            model.bannerTitle = "Перерыв окончен · пора за дело"
+            model.bannerTitle = String(localized: "Break’s over · back to work", comment: "Banner when a break ends")
         }
         model.bannerPhase = p
         set(.banner)
