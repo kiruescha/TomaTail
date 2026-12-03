@@ -300,6 +300,8 @@ final class TrayView: NSView, NSDraggingSource {
             return d
         }
         let session = beginDraggingSession(with: dragging, event: event, source: self)
+        session.draggingPasteboard.addTypes([TrayStore.internalType], owner: nil)
+        session.draggingPasteboard.setData(Data(), forType: TrayStore.internalType)
         session.animatesToStartingPositionsOnCancelOrFail = true
         session.draggingFormation = .pile
     }

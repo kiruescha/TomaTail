@@ -113,7 +113,7 @@ public protocol Pet: AnyObject {
     /// and watches it; returns false when it can't (the app then just
     /// pauses it).
     @discardableResult
-    func attend(to point: Vec2?) -> Bool
+    func attend(to point: Vec2?, turning: Bool) -> Bool
 
     /// Where it is with respect to its home in the notch.
     var homeTrip: HomeTrip { get }
@@ -134,7 +134,9 @@ public protocol Pet: AnyObject {
 public extension Pet {
     var displayName: String { kind.displayName }
     @discardableResult
-    func attend(to point: Vec2?) -> Bool { false }
+    func attend(to point: Vec2?, turning: Bool) -> Bool { false }
+    @discardableResult
+    func attend(to point: Vec2?) -> Bool { attend(to: point, turning: true) }
     var homeTrip: HomeTrip { .none }
     @discardableResult
     func goHome(door: Vec2) -> Bool { false }

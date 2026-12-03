@@ -71,6 +71,8 @@ final class NotchModel: ObservableObject {
     }
     /// Something was dropped on the notch (read it from the drag pasteboard).
     var onDrop: (() -> Bool)?
+    /// A file dropped on the notch, read from its item provider.
+    var onDropFile: ((URL) -> Void)?
     /// What a shelf item hands to the app it is dragged to.
     var dragItem: ((UUID) -> NSItemProvider?)?
     var onShelfRemove: ((UUID) -> Void)?

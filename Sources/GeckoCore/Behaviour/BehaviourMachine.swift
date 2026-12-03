@@ -205,6 +205,7 @@ public struct BehaviourMachine: Sendable {
     public private(set) var attendPoint: Vec2?
     /// Seconds since the attended thing went away.
     private var attendGone = 0.0
+    private var attendTurns = true
 
     /// Where to sneak behind a window and peek out (world points).
     private struct HidePlan: Sendable {
@@ -1107,7 +1108,10 @@ public struct BehaviourMachine: Sendable {
     /// Something is carried around on screen (`point`), or it went away (nil).
     /// The gecko winds down whatever it was doing and watches it; once it has
     /// been gone for a moment, it goes back to its own life.
-    public mutating func attend(_ point: Vec2?, context c: Context, rng: inout SeededRandom) {
+    /// `turns`: it may pivot to face the point (false: it stays exactly as it
+    /// stands and follows with the head only, so whatever it carries holds still).
+    public mutating func attend(_ point: Vec2?, turns: Bool = true, context c: Context, rng: inout SeededRandom) {
+        attendTurns = turns
         if let point {
             attendPoint = point
             attendGone = 0
@@ -1136,7 +1140,8 @@ public struct BehaviourMachine: Sendable {
         // head can't reach: a slow pivot on the spot.
         let want = (p - c.position).angle
         let off = abs(GMath.wrapAngle(want - c.heading))
-        if c.speed < 0.25 * c.length, p.distance(to: c.position) > 0.5 * c.length {
+        if !attendTurns { turningToCursor = false }
+        if attendTurns, c.speed < 0.25 * c.length, p.distance(to: c.position) > 0.5 * c.length {
             if off > expression.maxHeadYaw + 0.2 { turningToCursor = true }
             if off < 0.2 { turningToCursor = false }
         }

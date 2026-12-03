@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.accessibility.followFrontmost()
         }
         menu.onTakeClipboard = { [weak self] in self?.tray.takeClipboard() }
-        menu.onEmptyTray = { [weak self] in self?.tray.store.removeAll() }
+        menu.onEmptyTray = { [weak self] in self?.tray.store.removeAll(reason: "menu: Empty Tray") }
         menu.trayCount = { [weak self] in self?.tray.store.count ?? 0 }
         tray.userPaused = { [weak menu] in menu?.isPaused ?? false }
         self.menu = menu
@@ -79,16 +79,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tray.onItemsChange = { [weak self] in self?.refreshShelf() }
         notch.model.onDrop = { [weak self] in
             guard let self else { return false }
-            let added = self.tray.store.add(from: NSPasteboard(name: .drag))
+            let pb = NSPasteboard(name: .drag)
+            let added = self.tray.store.add(from: pb)
+            DebugLog.write("Notch drop: \(added) item(s) from the drag pasteboard, types \(pb.types?.map(\.rawValue).prefix(6) ?? [])")
             if added > 0 { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
             return added > 0
+        }
+        notch.model.onDropFile = { [weak self] url in
+            self?.tray.store.addFile(url)
+            DebugLog.write("Notch drop: took \(url.lastPathComponent)")
         }
         notch.model.dragItem = { [weak self] id in
             guard let self, let item = self.tray.store.items.first(where: { $0.id == id }),
                   let writer = self.tray.store.pasteboardWriter(for: item) else { return nil }
-            return NSItemProvider(object: writer as! NSItemProviderWriting)
+            let provider = NSItemProvider(object: writer as! NSItemProviderWriting)
+            // Marked as ours, so dropping it back on the notch changes nothing.
+            provider.registerDataRepresentation(forTypeIdentifier: TrayStore.internalType.rawValue, visibility: .ownProcess) { done in
+                done(Data(), nil)
+                return nil
+            }
+            return provider
         }
-        notch.model.onShelfRemove = { [weak self] id in self?.tray.store.remove([id]) }
+        notch.model.onShelfRemove = { [weak self] id in self?.tray.store.remove([id], reason: "cross on a card in the notch") }
         refreshShelf()
         menu.timerPlayTitle = { [weak self] in
             guard let t = self?.notch.model.timer else { return "Start Focus" }

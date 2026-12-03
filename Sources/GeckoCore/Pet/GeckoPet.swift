@@ -67,8 +67,8 @@ public final class GeckoPet: Pet {
     public func peek(door: Vec2) { simulation.peek(door: door) }
 
     @discardableResult
-    public func attend(to point: Vec2?) -> Bool {
-        simulation.attend(point)
+    public func attend(to point: Vec2?, turning: Bool) -> Bool {
+        simulation.attend(point, turns: turning)
         return true
     }
 }

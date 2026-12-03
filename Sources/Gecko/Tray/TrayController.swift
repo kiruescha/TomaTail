@@ -25,6 +25,11 @@ final class TrayController {
     var isDraggingContent: Bool { (watcher.isDragging && watcher.isTrayable) || demoDragging }
     /// The tray's contents changed (the notch's shelf follows it).
     var onItemsChange: (() -> Void)?
+    /// Take an item off the tray once it has been dragged into another app
+    /// (off: the tray keeps it, like a shelf).
+    var removesAfterDragOut = UserDefaults.standard.bool(forKey: "trayRemovesAfterDragOut") {
+        didSet { UserDefaults.standard.set(removesAfterDragOut, forKey: "trayRemovesAfterDragOut") }
+    }
     /// A content drag started or ended anywhere on screen.
     var onDragChange: ((Bool) -> Void)?
     private let panel = TrayPanel()
@@ -70,9 +75,11 @@ final class TrayController {
         view.onClick = { [weak self] p, clicks in self?.click(at: Vec2(p), count: clicks) }
         view.dragItems = { [weak self] p in self?.itemsToDrag(from: Vec2(p)) ?? [] }
         view.onDragOutEnded = { [weak self] ids, op in
-            // Dropped somewhere: it leaves the tray (hold ⌥ to keep a copy on it).
-            guard let self, op != [], !NSEvent.modifierFlags.contains(.option) else { return }
-            self.store.remove(Set(ids))
+            // Dropped in another app: a copy went there. The tray keeps its
+            // items unless "remove after dragging out" is on (⌥ flips it).
+            guard let self, op != [] else { return }
+            let remove = self.removesAfterDragOut != NSEvent.modifierFlags.contains(.option)
+            if remove { self.store.remove(Set(ids), reason: "dragged out to another app") }
         }
         watcher.onChange = { [weak self] dragging in self?.onDragChange?(dragging) }
         watcher.start()
@@ -130,8 +137,11 @@ final class TrayController {
         // The pet holds still while it is being given something or browsed.
         // From the moment a file is picked up anywhere on screen it eases to
         // a stop and watches it come (pets that can't, are simply paused).
-        let watching = catching || fanOpen
-        if pet.attend(to: watching ? mouse : nil) {
+        // While you reach for the stack or browse the fan it stands exactly
+        // where it is (head only), so the cards don't slide away from you.
+        let browsing = fanOpen || mouse.distance(to: spot.point) < 1.6 * spot.size
+        let watching = catching || browsing
+        if pet.attend(to: watching ? mouse : nil, turning: catching && !browsing) {
             releasePause()
         } else if hoverDrop || fanOpen {
             holdStill(pet)
@@ -337,13 +347,13 @@ final class TrayController {
     private func click(at p: Vec2, count: Int) {
         if fanOpen, let fan = lastFan {
             if fan.clear.insetBy(-3).contains(p) {
-                store.removeAll()
+                store.removeAll(reason: "Clear in the fan")
                 fanOpen = false
                 return
             }
             for cell in fan.cells where cell.rect.contains(p) {
                 if Rect(TrayView.removeButton(of: cell.rect.cg)).insetBy(-3).contains(p) {
-                    store.remove([cell.id])
+                    store.remove([cell.id], reason: "cross on a card in the fan")
                 } else if count >= 2, let item = store.items.first(where: { $0.id == cell.id }) {
                     store.open(item)
                 }

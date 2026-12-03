@@ -246,9 +246,9 @@ public final class GeckoSimulation {
 
     /// Something is being dragged around at `point` (nil: it went away): the
     /// gecko eases to a stop and watches it. See `BehaviourState.attend`.
-    public func attend(_ point: Vec2?) {
+    public func attend(_ point: Vec2?, turns: Bool = true) {
         let before = behaviour.state
-        behaviour.attend(point, context: context(), rng: &rng)
+        behaviour.attend(point, turns: turns, context: context(), rng: &rng)
         if behaviour.state != before { stateChanged() }
     }
 

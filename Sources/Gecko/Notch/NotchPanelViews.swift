@@ -531,10 +531,43 @@ private struct DropTarget: ViewModifier {
         if model.isPreview {
             content
         } else {
-            content.onDrop(of: [.fileURL, .url, .image, .plainText], isTargeted: Binding(
-                get: { model.dropTargeted }, set: { model.dropTargeted = $0 })) { _ in
-                model.onDrop?() ?? false
+            content.onDrop(of: [.fileURL, .url, .image, .plainText, .data], delegate: NotchDropDelegate(model: model))
+        }
+    }
+}
+
+/// Takes files dropped on the open notch. Drags that started on the tray
+/// itself are turned away (the tray already has them). Files are read from
+/// the item providers, asynchronously, so apps that hand them over late
+/// (Photos, Notes, Mail) work too; anything else falls back to the drag
+/// pasteboard.
+private struct NotchDropDelegate: DropDelegate {
+    let model: NotchModel
+
+    private var isOurs: Bool { TrayStore.isInternal(NSPasteboard(name: .drag)) }
+
+    func validateDrop(info: DropInfo) -> Bool { !isOurs }
+
+    func dropEntered(info: DropInfo) { model.dropTargeted = !isOurs }
+    func dropExited(info: DropInfo) { model.dropTargeted = false }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: isOurs ? .forbidden : .copy) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        model.dropTargeted = false
+        guard !isOurs else { return false }
+        let files = info.itemProviders(for: [.fileURL])
+        if files.isEmpty {
+            return model.onDrop?() ?? false
+        }
+        for provider in files {
+            _ = provider.loadObject(ofClass: URL.self) { url, error in
+                DispatchQueue.main.async {
+                    if let url { model.onDropFile?(url) } else {
+                        DebugLog.write("Notch drop: a file could not be read (\(error?.localizedDescription ?? "no URL"))")
+                    }
+                }
             }
         }
+        return true
     }
 }

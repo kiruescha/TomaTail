@@ -65,6 +65,12 @@ final class TrayStore {
     // MARK: Adding
 
     /// The pasteboard types a drop or the clipboard can bring.
+    /// Marks a drag that starts on the tray itself (the pet's stack, the fan,
+    /// the notch's shelf): dropping it back on the tray must change nothing.
+    static let internalType = NSPasteboard.PasteboardType("dev.gecko.tray-internal")
+
+    static func isInternal(_ pb: NSPasteboard) -> Bool { pb.types?.contains(internalType) ?? false }
+
     static var readableTypes: [NSPasteboard.PasteboardType] {
         [.fileURL, .URL, .png, .tiff, NSPasteboard.PasteboardType(UTType.jpeg.identifier),
          NSPasteboard.PasteboardType(UTType.heic.identifier), .string]
@@ -169,16 +175,18 @@ final class TrayStore {
 
     // MARK: Removing
 
-    func remove(_ ids: Set<UUID>) {
+    func remove(_ ids: Set<UUID>, reason: String = "") {
         let gone = items.filter { ids.contains($0.id) }
         guard !gone.isEmpty else { return }
+        // Every removal is logged with why, so a surprise can be traced.
+        DebugLog.write("Tray: removed \(gone.count) of \(items.count) (\(reason.isEmpty ? "unspecified" : reason)): \(gone.map(\.name))")
         items.removeAll { ids.contains($0.id) }
         gone.forEach(delete)
         save()
         onChange?()
     }
 
-    func removeAll() { remove(Set(items.map(\.id))) }
+    func removeAll(reason: String = "") { remove(Set(items.map(\.id)), reason: reason) }
 
     /// Forgets an item; files the tray owns are moved to the Trash (never
     /// deleted outright), files it only references are left alone.

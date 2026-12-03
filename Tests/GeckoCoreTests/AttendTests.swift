@@ -44,6 +44,19 @@ final class AttendTests: XCTestCase {
         }
     }
 
+    /// Reaching for the stack on its back: it stops and stays exactly as it
+    /// stands (no pivot), so the cards don't slide away.
+    func testStandsStillWithoutTurningWhenAsked() throws {
+        let sim = try XCTUnwrap(movingGecko(seed: 2))
+        let point = sim.locomotion.position + Vec2.fromAngle(sim.locomotion.heading + 2.4) * (1.5 * L)
+        for _ in 0..<60 { sim.attend(point, turns: false); sim.step(dt: dt) }
+        let heading = sim.locomotion.heading, pos = sim.locomotion.position
+        for _ in 0..<(60 * 3) { sim.attend(point, turns: false); sim.step(dt: dt) }
+        XCTAssertEqual(sim.state, .attend)
+        XCTAssertLessThan(abs(GMath.wrapAngle(sim.locomotion.heading - heading)), 0.05, "it turned")
+        XCTAssertLessThan(sim.locomotion.position.distance(to: pos), 2, "it moved")
+    }
+
     func testGoesBackToItsLifeWhenTheThingIsGone() throws {
         let sim = try XCTUnwrap(movingGecko(seed: 4))
         let point = sim.locomotion.position + Vec2(2 * L, L)
