@@ -189,16 +189,23 @@ private struct GalleryFrame: View {
     }
 
     private func menuBar(height: Double) -> some View {
-        HStack(spacing: 18) {
+        // A stand-in, so it is written out per language rather than localized.
+        let words: [String]
+        switch Bundle.main.preferredLocalizations.first {
+        case "ru": words = ["Файл", "Правка", "Вид", "Ср 2 дек.  19:40"]
+        case "de": words = ["Ablage", "Bearbeiten", "Darstellung", "Mi. 2. Dez.  19:40"]
+        default: words = ["File", "Edit", "View", "Wed 2 Dec  19:40"]
+        }
+        return HStack(spacing: 18) {
             Image(systemName: "apple.logo").font(.system(size: 14, weight: .medium))
             Text(verbatim: "Finder").fontWeight(.bold)
-            Text(verbatim: "Файл")
-            Text(verbatim: "Правка")
-            Text(verbatim: "Вид")
+            Text(verbatim: words[0])
+            Text(verbatim: words[1])
+            Text(verbatim: words[2])
             Spacer()
             Image(systemName: "wifi")
             Image(systemName: "battery.75percent")
-            Text(verbatim: "Ср 2 дек.  19:40")
+            Text(verbatim: words[3])
         }
         .font(.system(size: 13, weight: .medium))
         .foregroundStyle(.white)
