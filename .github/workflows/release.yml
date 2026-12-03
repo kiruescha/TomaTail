@@ -1,0 +1,122 @@
+# Builds Gecko.dmg and attaches it to a GitHub Release.
+#
+# Runs when a version tag is pushed:
+#   git tag v0.2.0 && git push origin v0.2.0
+# The release is created as a draft; publish it on GitHub when it looks right.
+# The download link that always points at the newest published release:
+#   https://github.com/<owner>/<repo>/releases/latest/download/Gecko.dmg
+# ("Run workflow" on the Actions tab builds a .dmg artifact without a release.)
+#
+# Signing and notarization are optional. With none of these secrets set the
+# app is ad-hoc signed and not notarized. To turn them on (needs a paid Apple
+# Developer account), add repository secrets:
+#   MACOS_CERT_P12        base64 of a "Developer ID Application" .p12 export
+#                         (base64 -i cert.p12 | pbcopy)
+#   MACOS_CERT_PASSWORD   the .p12 password
+#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD   for notarytool
+#                         (app-specific password from account.apple.com)
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  dmg:
+    # Same Xcode major as the development Mac (the String Catalog compiler and
+    # Swift version come with it).
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from tag
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="0.0.0-dev"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Version: $V, build: $GITHUB_RUN_NUMBER"
+
+      - name: Tools
+        run: |
+          xcodebuild -version
+          swift --version
+          brew list create-dmg >/dev/null 2>&1 || brew install create-dmg
+
+      - name: Import signing certificate
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        if: env.MACOS_CERT_P12 != ''
+        run: |
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          KC_PASS="$(uuidgen)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$KC_PASS" "$KC" >/dev/null
+          # Put the new keychain first in the search list, keep the others.
+          OLD=()
+          while IFS= read -r k; do OLD+=("$(echo "$k" | tr -d '" ')"); done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$KC" "${OLD[@]}"
+          rm "$RUNNER_TEMP/cert.p12"
+          ID="$(security find-identity -v -p codesigning "$KC" | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+          if [ -z "$ID" ]; then echo "::error::No Developer ID Application identity in MACOS_CERT_P12"; exit 1; fi
+          echo "GECKO_SIGN_IDENTITY=$ID" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: swift test
+
+      - name: Build Gecko.dmg
+        env:
+          GECKO_VERSION: ${{ steps.version.outputs.version }}
+          GECKO_BUILD: ${{ github.run_number }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          # No signing secret: ad-hoc, never a stray certificate on the runner.
+          export GECKO_SIGN_IDENTITY="${GECKO_SIGN_IDENTITY:--}"
+          scripts/make-dmg.sh
+          shasum -a 256 build/Gecko.dmg | tee build/Gecko.dmg.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Gecko-${{ steps.version.outputs.version }}
+          path: |
+            build/Gecko.dmg
+            build/Gecko.dmg.sha256
+
+      - name: Draft GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ env.GECKO_SIGN_IDENTITY != '' }}
+        run: |
+          NOTES="$RUNNER_TEMP/notes.md"
+          {
+            echo "Download **Gecko.dmg**, open it and drag Gecko onto Applications."
+            echo
+            echo "Requires macOS 14 or newer (Apple Silicon and Intel)."
+            if [ "$SIGNED" != "true" ]; then
+              echo
+              echo "This build is not notarized by Apple yet. The first time, macOS will say it can't check the app:"
+              echo "open **System Settings › Privacy & Security**, scroll down and click **Open Anyway** next to Gecko."
+            fi
+          } > "$NOTES"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" build/Gecko.dmg build/Gecko.dmg.sha256 --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" build/Gecko.dmg build/Gecko.dmg.sha256 \
+              --draft --title "Gecko ${{ steps.version.outputs.version }}" --notes-file "$NOTES"
+          fi

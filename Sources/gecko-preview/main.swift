@@ -28,6 +28,10 @@ if args.contains("--bench") {
     benchmarkDrawing()
     exit(0)
 }
+if args.contains("--icon") {
+    renderAppIcon(to: out)
+    exit(0)
+}
 if args.contains("--chameleon") {
     renderChameleonPreviews(to: out.appendingPathComponent("chameleon", isDirectory: true))
     exit(0)

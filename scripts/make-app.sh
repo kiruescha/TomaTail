@@ -1,16 +1,34 @@
 #!/bin/bash
-# Builds Gecko.app (menu bar app, no Dock icon) into ./build and ad-hoc signs it.
+# Builds Gecko.app (menu bar app, no Dock icon) into ./build and signs it.
 # Usage: scripts/make-app.sh [debug|release]   then: open build/Gecko.app
+#
+# Optional environment:
+#   GECKO_VERSION=1.2.0      version shown in Finder/About (default 0.1.0)
+#   GECKO_BUILD=42           build number (default 1)
+#   GECKO_UNIVERSAL=1        Apple Silicon + Intel in one binary
+#   GECKO_SIGN_IDENTITY=...  codesign identity; "-" for ad-hoc. A "Developer ID
+#                            Application" identity also turns on the hardened
+#                            runtime, which notarization needs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CONFIG="${1:-release}"
-swift build -c "$CONFIG" --product Gecko
-BIN="$(swift build -c "$CONFIG" --show-bin-path)/Gecko"
+VERSION="${GECKO_VERSION:-0.1.0}"
+BUILD="${GECKO_BUILD:-1}"
+if [ "${GECKO_UNIVERSAL:-0}" = "1" ]; then
+  ARCHS=(--arch arm64 --arch x86_64)
+else
+  ARCHS=()
+fi
+swift build -c "$CONFIG" --product Gecko ${ARCHS[@]+"${ARCHS[@]}"}
+BIN="$(swift build -c "$CONFIG" --show-bin-path ${ARCHS[@]+"${ARCHS[@]}"})/Gecko"
 
 APP=build/Gecko.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Gecko"
+# App icon: Icon/AppIcon.icns, made from Icon/AppIcon-1024.png by
+# scripts/make-icon.sh. Swap the PNG for a new drawing and rerun that script.
+cp Icon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Languages: the String Catalog compiles into one <lang>.lproj per language
 # (Localizable.strings + .stringsdict for plurals). macOS picks the language
 # from the user's list, or from System Settings > General > Language & Region
@@ -32,8 +50,9 @@ $LANGS
   <key>CFBundleIdentifier</key><string>dev.gecko.desktop-companion</string>
   <key>CFBundleExecutable</key><string>Gecko</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
@@ -45,7 +64,9 @@ PLIST
 # Window Tracking") to the signature, and with an ad-hoc signature it forgets
 # the grant after every rebuild. Override with GECKO_SIGN_IDENTITY=- for ad-hoc.
 IDENTITY="${GECKO_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
-if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ] && codesign --force --sign "$IDENTITY" "$APP" 2>/dev/null; then
+SIGN_OPTS=()
+case "$IDENTITY" in "Developer ID Application"*) SIGN_OPTS=(--options runtime --timestamp) ;; esac
+if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ] && codesign --force ${SIGN_OPTS[@]+"${SIGN_OPTS[@]}"} --sign "$IDENTITY" "$APP" 2>/dev/null; then
   echo "Signed with: $IDENTITY"
 else
   codesign --force --sign - "$APP"

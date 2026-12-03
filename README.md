@@ -32,6 +32,41 @@ build/Gecko.app/Contents/MacOS/Gecko --selftest 30 --synthetic-windows # same, w
 
 Quit from the gecko icon in the menu bar.
 
+## Releases (.dmg)
+
+```bash
+brew install create-dmg          # once
+scripts/make-dmg.sh              # build/Gecko.dmg: drag Gecko onto Applications
+GECKO_VERSION=0.2.0 scripts/make-dmg.sh   # with a version number
+```
+
+`make-dmg.sh` builds a universal app (Apple Silicon + Intel) and signs it with a
+"Developer ID Application" certificate when the keychain has one, else as
+`make-app.sh` does. Notarization runs when a Developer ID signed it and
+`NOTARY_PROFILE` (or `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`) is set.
+Without that the .dmg works, but on first launch macOS asks people to allow it
+in System Settings › Privacy & Security › Open Anyway.
+
+**GitHub:** pushing a tag like `v0.2.0` runs `.github/workflows/release.yml`,
+which tests, builds `Gecko.dmg` and attaches it to a **draft** release; publish
+the draft to make it public. The permanent download link is
+`https://github.com/<owner>/<repo>/releases/latest/download/Gecko.dmg`.
+Signing and notarization in CI turn on when the secrets listed at the top of
+the workflow are added; until then the build is ad-hoc signed.
+
+## App icon
+
+`Icon/AppIcon-1024.png` is the source and `Icon/AppIcon.icns` goes into the app.
+The current one is a placeholder: the real gecko painter on a macOS-style tile
+(`scripts/make-icon.sh --placeholder` redraws it). To use a new drawing, export
+a 1024×1024 PNG with transparency, artwork inside the centred 824×824 rounded
+square (100 px clear margin; macOS does not round it for you), then:
+
+```bash
+scripts/make-icon.sh ~/Desktop/my-icon.png   # copies it in, rebuilds the .icns
+scripts/make-app.sh
+```
+
 ## Languages
 
 English, German and Russian. All text the app shows is in one String Catalog,
