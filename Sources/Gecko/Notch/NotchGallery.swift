@@ -56,6 +56,16 @@ enum NotchGallery {
             },
             Shot(name: "5-settings", phase: .open) { m in
                 m.showsSettings = true
+                m.app.pet = .chameleon
+            },
+            Shot(name: "5b-settings-timer", phase: .open) { m in
+                m.showsSettings = true
+                m.settingsTab = .timer
+            },
+            Shot(name: "5c-settings-tray", phase: .open) { m in
+                m.showsSettings = true
+                m.settingsTab = .tray
+                m.shelf = sampleShelf()
             },
             Shot(name: "6-compact-focus", phase: .compact) { m in
                 playRounds(m, 1, now: now)

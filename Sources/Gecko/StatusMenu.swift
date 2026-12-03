@@ -23,6 +23,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// The pet's home in the notch.
     var petIsHome: () -> Bool = { false }
     var onHomeToggle: (() -> Void)?
+    var onOpenSettings: (() -> Void)?
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
@@ -36,63 +37,37 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         item.menu = menu
     }
 
-    // Rebuilt each time it opens so checkmarks and titles are current.
+    // Rebuilt each time it opens so the titles are current. Only quick
+    // actions here: every setting lives in the notch ("Настройки…").
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let name = settings.pet.displayName
-        menu.addItem(action(settings.isVisible ? "Hide \(name)" : "Show \(name)", #selector(toggleVisible), key: "g"))
-        let pause = action(isPaused ? "Resume Moving" : "Pause Moving", #selector(togglePause))
+        let name = PetRoom.name(of: settings.pet)
+        let accusative = Self.accusative(name)
+        menu.addItem(action(settings.isVisible ? "Спрятать \(accusative)" : "Показать \(accusative)", #selector(toggleVisible), key: "g"))
+        let pause = action(isPaused ? "Пусть снова ходит" : "Замереть на месте", #selector(togglePause))
         pause.isEnabled = settings.isVisible
         menu.addItem(pause)
-        let follow = action("Follow Cursor", #selector(toggleFollowCursor))
-        follow.state = settings.followsCursor ? .on : .off
-        menu.addItem(follow)
-        let windows = action("Interact with Windows", #selector(toggleWindows))
-        windows.state = settings.interactsWithWindows ? .on : .off
-        menu.addItem(windows)
-        if settings.interactsWithWindows {
-            if AccessibilityWatcher.isTrusted {
-                let live = NSMenuItem(title: "Live Window Tracking: On", action: nil, keyEquivalent: "")
-                live.isEnabled = false
-                menu.addItem(live)
-            } else {
-                menu.addItem(action("Enable Live Window Tracking…", #selector(requestAccessibility)))
-            }
-        }
-        if settings.pet == .chameleon {
-            if hasScreenAccess() {
-                let exact = NSMenuItem(title: "Exact Colour Matching: On", action: nil, keyEquivalent: "")
-                exact.isEnabled = false
-                menu.addItem(exact)
-            } else {
-                menu.addItem(action("Enable Exact Colour Matching…", #selector(requestScreenAccess)))
-            }
-        }
-        menu.addItem(.separator())
-        menu.addItem(action(timerPlayTitle(), #selector(timerPlayPause), key: "p"))
-        let stop = action("Stop Timer", #selector(timerStop))
-        stop.isEnabled = !timerIsIdle()
-        menu.addItem(stop)
-        let home = action(petIsHome() ? "Call \(name) Out" : "Send \(name) Home", #selector(homeToggle))
+        let home = action(petIsHome() ? "Выпустить из чёлки" : "Позвать домой", #selector(homeToggle))
         home.isEnabled = settings.isVisible
         menu.addItem(home)
         menu.addItem(.separator())
-        let take = action("Put Clipboard on \(name)", #selector(takeClipboard))
+        menu.addItem(action(timerPlayTitle(), #selector(timerPlayPause), key: "p"))
+        let stop = action("Остановить таймер", #selector(timerStop))
+        stop.isEnabled = !timerIsIdle()
+        menu.addItem(stop)
+        menu.addItem(.separator())
+        let take = action("Положить буфер обмена на \(accusative)", #selector(takeClipboard))
         take.isEnabled = settings.isVisible
         menu.addItem(take)
-        let n = trayCount()
-        let empty = action(n == 0 ? "Tray Is Empty" : "Empty Tray (\(n) \(n == 1 ? "item" : "items"))", #selector(emptyTray))
-        empty.isEnabled = n > 0
-        menu.addItem(empty)
         menu.addItem(.separator())
-        menu.addItem(submenu("Pet", PetKind.available.map { ($0.displayName, $0 == settings.pet, $0.rawValue) },
-                             #selector(pickPet(_:))))
-        menu.addItem(submenu("Size", AppSettings.Size.allCases.map { ($0.title, $0 == settings.size, $0.rawValue) },
-                             #selector(pickSize(_:))))
-        menu.addItem(submenu("Animation Speed", AppSettings.Speed.allCases.map { ($0.title, $0 == settings.speed, $0.rawValue) },
-                             #selector(pickSpeed(_:))))
-        menu.addItem(.separator())
-        menu.addItem(action("Quit Gecko", #selector(quit), key: "q"))
+        menu.addItem(action("Настройки…", #selector(openSettings), key: ","))
+        menu.addItem(action("Выйти", #selector(quit), key: "q"))
+    }
+
+    /// «геккона», «хамелеона», «паука».
+    static func accusative(_ name: String) -> String {
+        let n = name.lowercased()
+        return n.hasSuffix("н") || n.hasSuffix("к") ? n + "а" : n
     }
 
     private func action(_ title: String, _ sel: Selector, key: String = "") -> NSMenuItem {
@@ -123,6 +98,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func timerPlayPause() { onTimerPlayPause?() }
     @objc private func timerStop() { onTimerStop?() }
     @objc private func homeToggle() { onHomeToggle?() }
+    @objc private func openSettings() { onOpenSettings?() }
 
     @objc private func takeClipboard() { onTakeClipboard?() }
     @objc private func emptyTray() { onEmptyTray?() }

@@ -100,11 +100,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return provider
         }
+        // All the settings live in the notch; the menu only has quick actions.
+        notch.model.app = settings
+        notch.model.onAppChange = { [weak self] new in self?.apply(new) }
+        notch.model.onRequestScreenAccess = { [weak self] in
+            ColourSampler.requestAccess(force: true)
+            self?.refreshPermissions()
+        }
+        notch.model.onRequestAccessibility = { [weak self] in
+            AccessibilityWatcher.requestAccess()
+            self?.accessibility.followFrontmost()
+            self?.refreshPermissions()
+        }
+        notch.model.onClearTray = { [weak self] in self?.tray.store.removeAll(reason: "notch settings: Clear") }
+        notch.model.onTakeClipboard = { [weak self] in self?.tray.takeClipboard() }
+        notch.model.removesAfterDragOut = tray.removesAfterDragOut
+        notch.model.onRemovesAfterDragOutChange = { [weak self] v in self?.tray.removesAfterDragOut = v }
+        menu.onOpenSettings = { [weak self] in
+            self?.refreshPermissions()
+            self?.notch.openSettings()
+        }
+        refreshPermissions()
         notch.model.onShelfRemove = { [weak self] id in self?.tray.store.remove([id], reason: "cross on a card in the notch") }
         refreshShelf()
         menu.timerPlayTitle = { [weak self] in
-            guard let t = self?.notch.model.timer else { return "Start Focus" }
-            return t.isRunning ? "Pause Timer" : t.isPaused ? "Resume Timer" : (t.phase == .focus ? "Start Focus" : "Start Break")
+            guard let t = self?.notch.model.timer else { return "Начать фокус" }
+            return t.isRunning ? "Пауза" : t.isPaused ? "Продолжить таймер" : (t.phase == .focus ? "Начать фокус" : "Начать перерыв")
         }
         menu.timerIsIdle = { [weak self] in self?.notch.model.timer.isIdle ?? true }
         menu.onTimerPlayPause = { [weak self] in self?.notch.model.playPause() }
@@ -237,6 +258,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         clock.start(on: s.screen)
     }
 
+    private func refreshPermissions() {
+        notch.model.hasScreenAccess = colours.hasScreenAccess
+        notch.model.hasAccessibility = AccessibilityWatcher.isTrusted
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.notch.model.hasScreenAccess = self.colours.hasScreenAccess
+                self.notch.model.hasAccessibility = AccessibilityWatcher.isTrusted
+            }
+        }
+    }
+
     // MARK: Home in the notch
 
     /// The notch's shelf shows what is on the tray.
@@ -334,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notch.model.room.isOut = true
             tray.setVisible(true)
             let open = notch.model.phase == .open
-            pet.comeOut(door: door, clearance: open ? Double(NotchModel.openSize.height) - Double(notch.model.notchSize.height) : 0,
+            pet.comeOut(door: door, clearance: open ? Double(notch.model.shapeSize(.open).height - notch.model.notchSize.height) : 0,
                         celebrating: celebrateNext)
             celebrateNext = false
             homeWasDrawn = false
@@ -374,6 +407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings = new
         settings.save()
         menu?.settings = new
+        if notch.model.app != new { notch.model.app = new }
         if switching { changePet(to: new.pet) }
         // The chameleon matches colours exactly with Screen Recording: asked
         // once, when it is first chosen (never during a self-test).

@@ -329,43 +329,177 @@ private struct SettingsView: View {
     @ObservedObject var model: NotchModel
 
     var body: some View {
-        let s = model.timer.settings
-        HStack(alignment: .top, spacing: 26) {
-            VStack(spacing: 8) {
-                StepperRow(title: "Фокус", value: Int(s.focus / 60), unit: "мин", range: 5...120, step: 5) { v in
-                    model.edit { $0.focus = Double(v) * 60 }
-                }
-                StepperRow(title: "Перерыв", value: Int(s.shortBreak / 60), unit: "мин", range: 1...30, step: 1) { v in
-                    model.edit { $0.shortBreak = Double(v) * 60 }
-                }
-                StepperRow(title: "Длинный перерыв", value: Int(s.longBreak / 60), unit: "мин", range: 5...60, step: 5) { v in
-                    model.edit { $0.longBreak = Double(v) * 60 }
-                }
-                StepperRow(title: "Раундов до длинного", value: s.rounds, unit: "", range: 2...8, step: 1) { v in
-                    model.edit { $0.rounds = v }
+        VStack(spacing: 10) {
+            Segments(options: NotchModel.SettingsTab.allCases.map(\.title),
+                     selected: NotchModel.SettingsTab.allCases.firstIndex(of: model.settingsTab) ?? 0, width: 92) { i in
+                model.settingsTab = NotchModel.SettingsTab.allCases[i]
+            }
+            Group {
+                switch model.settingsTab {
+                case .pet: PetSettings(model: model)
+                case .timer: TimerSettings(model: model)
+                case .tray: TraySettings(model: model)
                 }
             }
-            .frame(width: 262)
-            VStack(spacing: 8) {
-                ToggleRow(title: "Перерыв начинается сам", on: s.autoStartBreaks) { v in model.edit { $0.autoStartBreaks = v } }
-                ToggleRow(title: "Фокус начинается сам", on: s.autoStartFocus) { v in model.edit { $0.autoStartFocus = v } }
-                ToggleRow(title: "Звук", on: s.sound) { v in model.edit { $0.sound = v } }
-                HStack {
-                    Text("Домой через")
-                        .font(NotchStyle.rounded(12, .medium))
-                        .foregroundStyle(.white.opacity(0.85))
-                    Spacer()
-                    Segments(options: NotchModel.homeDelays.map { $0 == 0 ? "∞" : "\($0)" },
-                             selected: NotchModel.homeDelays.firstIndex(of: model.homeDelay) ?? 1) { i in
-                        model.homeDelay = NotchModel.homeDelays[i]
-                    }
-                    .help("Через сколько минут питомец сам уходит домой")
-                }
-                .frame(height: 26)
-            }
-            .frame(width: 236)
+            .transition(.opacity)
+            .id(model.settingsTab)
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity)
+        .animation(.easeInOut(duration: 0.18), value: model.settingsTab)
+    }
+}
+
+/// Two columns of rows that share the width evenly.
+private struct Columns<L: View, R: View>: View {
+    @ViewBuilder let left: L
+    @ViewBuilder let right: R
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 2 * NotchStyle.margin) {
+            VStack(spacing: 8) { left }.frame(maxWidth: .infinity)
+            VStack(spacing: 8) { right }.frame(maxWidth: .infinity)
+        }
+    }
+}
+
+private struct PetSettings: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        let a = model.app
+        Columns {
+            PickerRow(title: "Питомец", options: PetKind.available.map { PetRoom.name(of: $0) },
+                      selected: PetKind.available.firstIndex(of: a.pet) ?? 0, width: 74) { i in
+                model.changeApp { $0.pet = PetKind.available[i] }
+            }
+            PickerRow(title: "Размер", options: ["S", "M", "L"],
+                      selected: AppSettings.Size.allCases.firstIndex(of: a.size) ?? 1, width: 30) { i in
+                model.changeApp { $0.size = AppSettings.Size.allCases[i] }
+            }
+            PickerRow(title: "Скорость", options: ["Тихо", "Обычно", "Живо"],
+                      selected: AppSettings.Speed.allCases.firstIndex(of: a.speed) ?? 1, width: 52) { i in
+                model.changeApp { $0.speed = AppSettings.Speed.allCases[i] }
+            }
+            PickerRow(title: "Домой через", options: NotchModel.homeDelays.map { $0 == 0 ? "∞" : "\($0)" },
+                      selected: NotchModel.homeDelays.firstIndex(of: model.homeDelay) ?? 1, width: 26) { i in
+                model.homeDelay = NotchModel.homeDelays[i]
+            }
+            .help("Через сколько минут без внимания питомец сам уходит домой")
+        } right: {
+            ToggleRow(title: "Следит за курсором", on: a.followsCursor) { v in model.changeApp { $0.followsCursor = v } }
+            ToggleRow(title: "Ходит по окнам", on: a.interactsWithWindows) { v in model.changeApp { $0.interactsWithWindows = v } }
+            ToggleRow(title: "Виден на экране", on: a.isVisible) { v in model.changeApp { $0.isVisible = v } }
+            if a.pet == .chameleon {
+                ActionRow(title: "Точный цвет хамелеона", action: model.hasScreenAccess ? nil : "Разрешить") {
+                    model.onRequestScreenAccess?()
+                }
+            } else {
+                ActionRow(title: "Окна точнее", action: model.hasAccessibility ? nil : "Разрешить") {
+                    model.onRequestAccessibility?()
+                }
+            }
+        }
+    }
+}
+
+private struct TimerSettings: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        let s = model.timer.settings
+        Columns {
+            StepperRow(title: "Фокус", value: Int(s.focus / 60), unit: "мин", range: 5...120, step: 5) { v in
+                model.edit { $0.focus = Double(v) * 60 }
+            }
+            StepperRow(title: "Перерыв", value: Int(s.shortBreak / 60), unit: "мин", range: 1...30, step: 1) { v in
+                model.edit { $0.shortBreak = Double(v) * 60 }
+            }
+            StepperRow(title: "Длинный перерыв", value: Int(s.longBreak / 60), unit: "мин", range: 5...60, step: 5) { v in
+                model.edit { $0.longBreak = Double(v) * 60 }
+            }
+            StepperRow(title: "Раундов до длинного", value: s.rounds, unit: "", range: 2...8, step: 1) { v in
+                model.edit { $0.rounds = v }
+            }
+        } right: {
+            ToggleRow(title: "Перерыв начинается сам", on: s.autoStartBreaks) { v in model.edit { $0.autoStartBreaks = v } }
+            ToggleRow(title: "Фокус начинается сам", on: s.autoStartFocus) { v in model.edit { $0.autoStartFocus = v } }
+            ToggleRow(title: "Звук в конце фазы", on: s.sound) { v in model.edit { $0.sound = v } }
+        }
+    }
+}
+
+private struct TraySettings: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        let n = model.shelf.count
+        Columns {
+            ActionRow(title: n == 0 ? "Лоток пуст" : "На лотке: \(n)", action: n == 0 ? nil : "Очистить") {
+                model.onClearTray?()
+            }
+            ActionRow(title: "Буфер обмена на питомца", action: "Положить") { model.onTakeClipboard?() }
+        } right: {
+            ToggleRow(title: "Убирать после перетаскивания", on: model.removesAfterDragOut) { v in
+                model.removesAfterDragOut = v
+                model.onRemovesAfterDragOutChange?(v)
+            }
+            Text("Брось файл на питомца или в чёлку. С ⌥ при перетаскивании наоборот.")
+                .font(NotchStyle.rounded(11))
+                .foregroundStyle(NotchStyle.tertiary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// A title and a segmented picker.
+private struct PickerRow: View {
+    let title: String
+    let options: [String]
+    let selected: Int
+    var width: CGFloat = 26
+    let choose: (Int) -> Void
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(NotchStyle.rounded(12, .medium))
+                .foregroundStyle(.white.opacity(0.85))
+            Spacer(minLength: 6)
+            Segments(options: options, selected: selected, width: width, choose: choose)
+        }
+        .frame(height: 26)
+    }
+}
+
+/// A title and a small button (or nothing when there's nothing to do).
+private struct ActionRow: View {
+    let title: String
+    let action: String?
+    let run: () -> Void
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(NotchStyle.rounded(12, .medium))
+                .foregroundStyle(.white.opacity(0.85))
+            Spacer(minLength: 6)
+            if let action {
+                Button(action: run) {
+                    Text(action)
+                        .font(NotchStyle.rounded(11.5, .semibold))
+                        .foregroundStyle(NotchStyle.focus)
+                        .padding(.horizontal, 10).padding(.vertical, 3)
+                        .background(Capsule().fill(NotchStyle.focus.opacity(0.16)))
+                }
+                .buttonStyle(.plain)
+            } else {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(NotchStyle.shortBreak)
+            }
+        }
+        .frame(height: 26)
     }
 }
 
@@ -480,6 +614,7 @@ struct NotchSwitch: ToggleStyle {
 struct Segments: View {
     let options: [String]
     let selected: Int
+    var width: CGFloat = 26
     let choose: (Int) -> Void
     @Namespace private var ns
 
@@ -489,7 +624,7 @@ struct Segments: View {
                 Text(options[i])
                     .font(NotchStyle.rounded(11, .semibold).monospacedDigit())
                     .foregroundStyle(i == selected ? .black : .white.opacity(0.7))
-                    .frame(width: 26, height: 20)
+                    .frame(width: width, height: 20)
                     .background {
                         if i == selected {
                             Capsule().fill(NotchStyle.focus).matchedGeometryEffect(id: "sel", in: ns)

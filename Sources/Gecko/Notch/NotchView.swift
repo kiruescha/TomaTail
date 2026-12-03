@@ -31,6 +31,37 @@ final class NotchModel: ObservableObject {
     /// The clock the views show (ticks once a second while the timer runs).
     @Published var now = Date()
     @Published var showsSettings = false
+    /// Which settings are showing.
+    @Published var settingsTab: SettingsTab = .pet
+    enum SettingsTab: CaseIterable {
+        case pet, timer, tray
+        var title: String {
+            switch self {
+            case .pet: "Питомец"
+            case .timer: "Таймер"
+            case .tray: "Лоток"
+            }
+        }
+    }
+    /// The app's settings (shown and changed in the notch's settings).
+    @Published var app = AppSettings()
+    var onAppChange: ((AppSettings) -> Void)?
+    @Published var hasScreenAccess = false
+    @Published var hasAccessibility = false
+    var onRequestScreenAccess: (() -> Void)?
+    var onRequestAccessibility: (() -> Void)?
+    var onClearTray: (() -> Void)?
+    var onTakeClipboard: (() -> Void)?
+    @Published var removesAfterDragOut = false
+    var onRemovesAfterDragOutChange: ((Bool) -> Void)?
+
+    func changeApp(_ change: (inout AppSettings) -> Void) {
+        var a = app
+        change(&a)
+        guard a != app else { return }
+        app = a
+        onAppChange?(a)
+    }
     /// The news shown by `.banner`.
     @Published var bannerTitle = ""
     @Published var bannerPhase: PomodoroPhase = .focus
@@ -80,6 +111,8 @@ final class NotchModel: ObservableObject {
     /// The open panel (points), the notch included.
     static let openSize = CGSize(width: 640, height: 204)
     static let roomSize = CGSize(width: 204, height: 140)
+    /// The open notch grows a little while the settings show.
+    static let settingsHeight: CGFloat = 222
     /// Width of each side of the compact notch, beside the camera.
     static let compactEar: CGFloat = 58
     static let homeDelays = [5, 10, 20, 30, 0]
@@ -135,7 +168,7 @@ final class NotchModel: ObservableObject {
         switch p {
         case .rest: return CGSize(width: notchSize.width + 2 * r.top, height: notchSize.height)
         case .peek: return CGSize(width: notchSize.width + 2 * r.top + 2 * Self.peekEar, height: notchSize.height + 3)
-        case .open: return Self.openSize
+        case .open: return showsSettings ? CGSize(width: Self.openSize.width, height: Self.settingsHeight) : Self.openSize
         case .compact: return CGSize(width: notchSize.width + 2 * r.top + 2 * Self.compactEar, height: notchSize.height)
         case .banner: return CGSize(width: max(notchSize.width + 2 * r.top + 2 * Self.compactEar, 360), height: notchSize.height + 34)
         }
@@ -212,6 +245,7 @@ struct NotchView: View {
         .opacity(phase == .rest && !(model.doorOpen && !model.layout.isHardware) ? 0 : 1)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(animation(for: phase), value: phase)
+        .animation(Self.openSpring, value: model.showsSettings)
         .environment(\.colorScheme, .dark)
     }
 

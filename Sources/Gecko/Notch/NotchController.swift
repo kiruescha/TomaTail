@@ -149,7 +149,7 @@ final class NotchController {
     func relayout() {
         if let l = Self.currentLayout() { model.layout = l }
         let open = NotchModel.openSize
-        let w = open.width + 2 * Self.margin, h = open.height + Self.margin
+        let w = open.width + 2 * Self.margin, h = max(open.height, NotchModel.settingsHeight) + Self.margin
         let l = model.layout
         let frame = NSRect(x: l.notch.center.x - Double(w) / 2, y: l.screen.maxY - Double(h), width: Double(w), height: Double(h))
         panel.setFrame(frame, display: true)
@@ -201,7 +201,8 @@ final class NotchController {
         case .open:
             let shape = model.shapeRect(.open)
             panel.ignoresMouseEvents = !shape.contains(p)
-            if shape.insetBy(-10).contains(p) || hot {
+            if shape.contains(p) { pinnedOpen = false }
+            if shape.insetBy(-10).contains(p) || hot || pinnedOpen {
                 cancel(&closeTimer)
             } else if closeTimer == nil {
                 schedule(&closeTimer, after: Self.closeDelay) { [weak self] in
@@ -246,6 +247,17 @@ final class NotchController {
             model.dropTargeted = false
             if model.phase == .open, !model.shapeRect(.open).contains(pointer) { set(model.restingPhase) }
         }
+    }
+
+    /// Opened from the menu: stays open until the pointer has been in it (or
+    /// a click elsewhere), since the pointer starts far away, in the menu bar.
+    private var pinnedOpen = false
+
+    /// The menu's "Settings…": opens the notch on its settings.
+    func openSettings() {
+        model.showsSettings = true
+        pinnedOpen = true
+        set(.open)
     }
 
     /// `--notch-demo` plays even over a full-screen app.
