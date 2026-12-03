@@ -1,0 +1,9 @@
+{
+  // Cloudflare Workers static site for tomatail.app (no server code).
+  "name": "tomatail",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./site",
+    "not_found_handling": "404-page"
+  }
+}
