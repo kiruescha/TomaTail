@@ -1,0 +1,189 @@
+/* Tomatail notch demo: a fisheye close-up of a MacBook's top edge with a working notch.
+   Geometry (lens, rim, notch shape) is computed in notch-demo.js; this file only styles.
+   Colours and type follow the app's NotchStyle: system tints on black, SF Pro Rounded. */
+.nd{--focus:#ff9f0a;--break:#30d158;--long:#64d2ff;--tint:var(--focus);--sec:rgba(255,255,255,.55);--ter:rgba(255,255,255,.32);--fill:rgba(255,255,255,.1);
+  position:relative;margin:clamp(36px,5vw,60px) auto 0;max-width:1120px;aspect-ratio:16/10;border-radius:22px;overflow:hidden;background:#030304;
+  box-shadow:0 0 0 1px rgba(0,0,0,.6),0 40px 80px -40px rgba(0,0,0,.55);perspective:1400px;perspective-origin:50% 40%;
+  font:500 12px/1.2 ui-rounded,"SF Pro Rounded",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#fff;text-align:left;
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation;isolation:isolate}
+.nd.narrow{aspect-ratio:auto;height:var(--nd-h,560px)}
+.nd *{box-sizing:border-box}
+:where(.nd) button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
+.nd [hidden]{display:none!important}
+.nd button:focus-visible{outline:2px solid var(--tint);outline-offset:2px}
+.nd-tilt{position:absolute;inset:0;transform-style:preserve-3d;will-change:transform}
+.nd-layer{position:absolute;inset:0}
+.nd-wall,.nd-desk{transform:translateZ(-40px) scale(var(--zs,1.0286))}
+.nd-wall{width:100%;height:100%;display:block}
+.nd-desk{pointer-events:none}
+.nd-bezel{transform:translateZ(10px);pointer-events:none;width:100%;height:100%;overflow:visible}
+.nd-glare{transform:translateZ(12px);pointer-events:none;background:radial-gradient(60% 50% at var(--gx,50%) var(--gy,30%),rgba(255,255,255,.07),transparent 70%);mix-blend-mode:screen}
+
+/* the notch: one black shape that grows into the panel (clip-path set per frame) */
+.nd-island{position:absolute;top:0;left:0;transform:translateZ(0);filter:drop-shadow(0 3px 10px rgba(0,0,0,var(--shadow,0)))}
+.nd-shape{position:absolute;inset:0;background:#000;overflow:hidden}
+.nd-shape>*{position:absolute}
+.nd-hit{position:absolute;inset:0;display:block;width:100%;height:100%;border-radius:0 0 14px 14px}
+.nd-island[data-phase=open] .nd-hit{display:none}
+
+/* peek: two amber eyes on the left of the notch, with a blink */
+.nd-eyes{left:22px;top:calc(var(--de,0px) + var(--nh) / 2 - 3px);display:flex;gap:5px;opacity:0;transform:scaleY(.15);transition:opacity .12s,transform .16s ease-out}
+.nd-eyes i{width:6.5px;height:6.5px;border-radius:50%;background:#f5ad33;box-shadow:0 0 4px rgba(255,178,51,.6);position:relative}
+.nd-eyes i::after{content:"";position:absolute;left:50%;top:50%;width:1.6px;height:4.2px;margin:-2.1px 0 0 -.8px;border-radius:1px;background:#000}
+.nd-island[data-phase=peek] .nd-eyes{opacity:1;transform:none;transition-delay:.08s;animation:nd-blink .3s .9s}
+@keyframes nd-blink{0%,100%{transform:none}40%,55%{transform:scaleY(.1)}}
+
+/* compact: ring left of the camera, time right (Live Activity) */
+.nd-compact{left:50%;top:0;height:var(--nh);transform:translateX(-50%);display:flex;justify-content:space-between;align-items:center;opacity:0;transition:opacity .2s}
+.nd-island[data-phase=compact] .nd-compact{opacity:1;transition-delay:.12s}
+.nd-compact .ear{width:58px;display:grid;place-items:center}
+.nd-compact .ear:first-child{margin-top:var(--dl,0)}.nd-compact .ear:last-child{margin-top:var(--dr,0)}
+.nd-compact svg{width:15px;height:15px;transform:rotate(-90deg)}
+.nd-compact b{font:600 13.5px ui-rounded,"SF Pro Rounded",-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--tint)}
+
+/* banner: one line of news under the camera */
+.nd-banner{left:50%;transform:translateX(-50%);top:calc(var(--nh) + var(--db,0px));height:30px;display:flex;gap:8px;align-items:center;white-space:nowrap;font-size:13.5px;font-weight:600;opacity:0;transition:opacity .2s}
+.nd-island[data-phase=banner] .nd-banner{opacity:1;transition-delay:.15s}
+.nd-banner .dot{width:8px;height:8px;border-radius:50%;background:var(--tint)}
+.nd-banner .tomato{width:15px;height:15px;animation:nd-bounce .6s .3s}
+@keyframes nd-bounce{0%,100%{transform:none}40%{transform:translateY(-3px) scale(1.15)}}
+
+/* open panel */
+.nd-panel{left:50%;top:0;width:var(--pw);transform-origin:50% 0;transform:translateX(-50%) scale(.9,.6);filter:blur(10px);opacity:0;pointer-events:none;
+  transition:opacity .18s,filter .2s,transform .22s;padding:0 35px 14px}
+.nd-island[data-phase=open] .nd-panel{transform:translateX(-50%);filter:none;opacity:1;pointer-events:auto;transition:opacity .3s .05s,filter .35s .05s,transform .42s cubic-bezier(.3,1.25,.5,1) .02s}
+.nd-head{display:flex;align-items:center;height:var(--nh);margin-top:var(--dh,0px);padding-top:4px}
+.nd-head .l,.nd-head .r{flex:1 1 0;display:flex;align-items:center;min-width:0}
+.nd-head .r{justify-content:flex-end;gap:12px}
+.nd-head .gap{flex:none;width:calc(var(--nw) + 24px)}
+.nd-status{display:flex;gap:6px;align-items:center;min-width:0;color:var(--sec);font-weight:600}
+.nd-status span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nd-status i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--tint);transition:background .3s,opacity .3s}
+.nd-status.idle i{opacity:.5}
+.nd-count{display:flex;gap:4px;align-items:center;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ter)}
+.nd-count.has{color:var(--sec)}
+.nd-count svg{width:12px;height:12px;filter:saturate(.2);transition:filter .3s}
+.nd-count.has svg{filter:none}
+.nd-count.pop svg{animation:nd-bounce .6s}
+.nd-gear{width:24px;height:24px;border-radius:50%;background:var(--fill);display:grid;place-items:center;color:rgba(255,255,255,.75)}
+.nd-gear:hover{background:rgba(255,255,255,.16)}
+.nd-gear svg{width:12px;height:12px}
+.nd-views{position:relative;margin-top:2px}
+.nd-main,.nd-settings{transition:opacity .2s,transform .25s}
+.nd-settings{position:absolute;left:0;right:0;top:0;opacity:0;transform:scale(.97);pointer-events:none}
+.nd-panel.set .nd-main{opacity:0;transform:scale(.97);pointer-events:none;position:absolute;left:0;right:0;top:0}
+.nd-panel.set .nd-settings{position:relative;opacity:1;transform:none;pointer-events:auto}
+.nd-main{display:flex;gap:16px;align-items:center}
+
+/* the pet's room */
+.nd-room{position:relative;flex:none;width:204px;height:140px;border-radius:16px;overflow:hidden;cursor:pointer;
+  background:radial-gradient(90% 80% at 50% 0,color-mix(in srgb,var(--tint) 22%,#0d0c0a),#0b0b0b 75%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);transition:background .6s,box-shadow .2s}
+.nd-room::before{content:"";position:absolute;left:50%;top:0;width:46px;height:6px;margin-left:-23px;border-radius:0 0 5px 5px;background:#000;z-index:2}
+.nd-room.drop{box-shadow:inset 0 0 0 2px var(--tint),0 0 0 3px color-mix(in srgb,var(--tint) 30%,transparent)}
+.nd-roompet{position:absolute;inset:0}
+.nd-room.out .nd-roompet{visibility:hidden}
+.nd-away{position:absolute;inset:0;display:none;place-content:center;text-align:center;gap:4px;color:var(--ter);font-weight:600}
+.nd-away b{color:var(--sec)}
+.nd-room.out .nd-away{display:grid}
+.nd-door{position:absolute;right:7px;top:7px;width:24px;height:24px;border-radius:50%;background:rgba(255,255,255,.1);display:grid;place-items:center;color:rgba(255,255,255,.8);z-index:3}
+.nd-door:hover{background:rgba(255,255,255,.18)}
+.nd-door svg{width:11px;height:11px;transition:transform .3s}
+.nd-room.out .nd-door svg{transform:rotate(180deg)}
+.nd-shelf{position:absolute;left:10px;bottom:9px;right:10px;display:flex;gap:6px;align-items:flex-end;z-index:3}
+.nd-file{position:relative;width:30px;height:36px;border-radius:5px;background:#f2f2f0;box-shadow:0 0 0 1.5px rgba(255,255,255,.7),0 2px 5px rgba(0,0,0,.5);display:grid;place-items:end center;padding-bottom:4px;cursor:grab;
+  font:700 7px ui-rounded,-apple-system,system-ui,sans-serif;color:#555;text-transform:uppercase;overflow:hidden;animation:nd-land .4s cubic-bezier(.3,1.4,.5,1)}
+.nd-file::before{content:"";position:absolute;right:0;top:0;width:9px;height:9px;background:linear-gradient(225deg,#3a3a3a 50%,#d7d7d4 50%)}
+.nd-file img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.nd-file .x{position:absolute;left:-5px;top:-5px;width:15px;height:15px;border-radius:50%;background:#3a3a3c;color:#fff;font-size:9px;display:none;place-items:center;box-shadow:0 0 0 1px #000}
+.nd-file:hover .x{display:grid}
+.nd-more{height:22px;padding:0 7px;border-radius:11px;background:rgba(0,0,0,.6);display:grid;place-items:center;font-weight:700;color:rgba(255,255,255,.8)}
+@keyframes nd-land{from{transform:translateY(-30px) scale(.6);opacity:0}}
+
+/* timer */
+.nd-timer{flex:1;display:flex;gap:16px;align-items:center;min-width:0}
+.nd-dial{position:relative;flex:none;width:122px;height:122px}
+.nd-dial svg{position:absolute;inset:0;transform:rotate(-90deg);overflow:visible}
+.nd-dial .track{stroke:var(--fill)}
+.nd-dial .ring{stroke:var(--tint);filter:drop-shadow(0 0 5px color-mix(in srgb,var(--tint) 45%,transparent));transition:stroke .3s,opacity .3s}
+.nd-dial.dim .ring{opacity:.45;filter:none}
+.nd-dial .txt{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:1px}
+.nd-dial b{font:600 29px ui-rounded,"SF Pro Rounded",-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.nd-dial.dim b{opacity:.6}
+.nd-dial small{font-size:11px;font-weight:500;color:var(--tint);opacity:.9}
+.nd-col{flex:1;display:grid;gap:12px;min-width:0}
+.nd-presets{display:flex;gap:6px}
+.nd-presets button{flex:1;padding:5px 0;border-radius:99px;background:var(--fill);font-weight:600;font-variant-numeric:tabular-nums;color:rgba(255,255,255,.75)}
+.nd-presets button:hover{background:rgba(255,255,255,.16)}
+.nd-presets button.on{color:var(--tint);background:color-mix(in srgb,var(--tint) 20%,transparent)}
+.nd-next{height:25px;display:flex;align-items:center;gap:5px;color:var(--sec);white-space:nowrap}.nd-next em{font-style:normal;color:var(--ter)}
+.nd-pips{display:flex;gap:4px}
+.nd-pips i{flex:1;height:4px;border-radius:2px;background:var(--fill);overflow:hidden}
+.nd-pips i::after{content:"";display:block;height:100%;width:calc(var(--f,0) * 100%);background:var(--focus);border-radius:2px}
+.nd-ctl{display:flex;justify-content:space-between;align-items:center}
+.nd-cb{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.1);color:rgba(255,255,255,.85);transition:transform .25s cubic-bezier(.3,1.6,.5,1),background .15s,opacity .2s}
+.nd-cb:hover{transform:scale(1.06);background:rgba(255,255,255,.16)}
+.nd-cb svg{width:15px;height:15px}
+.nd-cb.pri{color:var(--tint);background:color-mix(in srgb,var(--tint) 24%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tint) 35%,transparent)}
+.nd-cb.pri:hover{background:color-mix(in srgb,var(--tint) 32%,transparent)}
+.nd-cb[disabled]{opacity:.4;pointer-events:none}
+.nd-cb.gone{opacity:0;pointer-events:none}
+
+/* settings */
+.nd-tabs{display:flex;justify-content:center;margin:2px 0 10px}
+.nd-seg{position:relative;display:inline-flex;padding:2px;border-radius:99px;background:var(--fill)}
+.nd-seg::before{content:"";position:absolute;top:2px;bottom:2px;left:2px;width:var(--sw);border-radius:99px;background:var(--focus);transform:translateX(calc(var(--si,0) * var(--sw)));transition:transform .3s cubic-bezier(.3,1.3,.5,1)}
+.nd-seg button{position:relative;width:var(--sw);height:20px;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;color:rgba(255,255,255,.7);transition:color .2s}
+.nd-seg button.on{color:#000}
+.nd-tabs .nd-seg button{height:22px;font-size:12px}
+.nd-cols{display:grid;grid-template-columns:1fr 1fr;gap:0 32px}
+.nd-cols>div{display:grid;gap:8px;align-content:start}
+.nd-row{display:flex;align-items:center;justify-content:space-between;gap:6px;height:26px;color:rgba(255,255,255,.85);white-space:nowrap}
+.nd-row>span{overflow:hidden;text-overflow:ellipsis}
+.nd-sw{flex:none;width:30px;height:18px;border-radius:9px;background:rgba(255,255,255,.16);position:relative;transition:background .2s}
+.nd-sw::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 .5px 1px rgba(0,0,0,.25);transition:transform .25s cubic-bezier(.3,1.5,.5,1)}
+.nd-sw.on{background:var(--break)}.nd-sw.on::after{transform:translateX(12px)}
+.nd-step{display:flex;align-items:center;gap:8px}
+.nd-step button{width:22px;height:22px;border-radius:50%;background:var(--fill);display:grid;place-items:center}
+.nd-step button[disabled]{opacity:.35}
+.nd-step svg{width:9px;height:9px}
+.nd-step b{width:48px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums;color:#fff}
+.nd-act{padding:3px 10px;border-radius:99px;background:color-mix(in srgb,var(--focus) 16%,transparent);color:var(--focus);font-weight:600;font-size:11.5px}
+.nd-ok{color:var(--break);font-weight:800}
+.nd-hint{font-size:11px;color:var(--ter);white-space:normal;line-height:1.35}
+
+/* prompt and caption */
+.nd-badge{position:absolute;left:50%;top:0;transform:translate3d(-50%,0,30px);display:flex;align-items:center;gap:9px;height:34px;padding:0 15px 0 11px;border-radius:99px;
+  background:rgba(22,22,24,.72);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 0 0 1px rgba(255,255,255,.13),0 8px 24px rgba(0,0,0,.4);
+  font:500 13px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:rgba(255,255,255,.82);white-space:nowrap;transition:opacity .25s,transform .25s}
+.nd .nd-badge{cursor:pointer}
+.nd-badge b{color:#fff;font-weight:600}
+.nd-badge:hover{background:rgba(34,34,37,.8)}
+.nd-badge .cue{position:relative;width:16px;height:16px;flex:none}
+.nd-badge .cue::before{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--focus);box-shadow:0 0 8px var(--focus)}
+.nd-badge .cue::after{content:"";position:absolute;inset:0;border-radius:50%;border:1.5px solid var(--focus);animation:nd-pulse 1.8s ease-out infinite}
+@keyframes nd-pulse{0%{transform:scale(.5);opacity:1}100%{transform:scale(1.6);opacity:0}}
+.nd-badge .arrow{width:12px;height:12px;color:var(--focus);animation:nd-nudge 1.4s ease-in-out infinite}
+@keyframes nd-nudge{50%{transform:translateY(-3px)}}
+.nd.is-open .nd-badge,.nd.is-busy .nd-badge,.nd.seen .nd-badge{opacity:0;pointer-events:none;transform:translate3d(-50%,8px,30px)}
+.nd-halo{position:absolute;left:50%;top:0;width:var(--nw);height:var(--nh);transform:translate3d(-50%,0,11px);border-radius:0 0 14px 14px;pointer-events:none;box-shadow:0 6px 22px 2px rgba(255,159,10,.0);animation:nd-halo 2.6s ease-in-out infinite}
+@keyframes nd-halo{50%{box-shadow:0 6px 22px 2px rgba(255,159,10,.35)}}
+.nd.seen .nd-halo,.nd.is-open .nd-halo,.nd.is-busy .nd-halo{display:none}
+.nd-cap{position:absolute;left:50%;bottom:14px;transform:translate3d(-50%,6px,30px);padding:6px 12px;border-radius:99px;background:rgba(0,0,0,.55);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  font:500 12px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:rgba(255,255,255,.7);white-space:nowrap;opacity:0;transition:opacity .3s,transform .3s;pointer-events:none;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
+.nd.is-open .nd-cap{opacity:1;transform:translate3d(-50%,0,30px)}
+
+/* phones: the panel stacks (room on top, timer below), settings in one column */
+.nd.narrow .nd-panel{padding:0 24px 12px}
+.nd.narrow .nd-head .gap{width:calc(var(--nw) + 8px)}
+.nd.narrow .nd-status{font-size:11px}
+.nd.narrow .nd-main{flex-direction:column;align-items:stretch;gap:12px}
+.nd.narrow .nd-room{width:100%;height:118px}
+.nd.narrow .nd-timer{gap:14px}
+.nd.narrow .nd-dial{width:104px;height:104px}
+.nd.narrow .nd-dial b{font-size:24px}
+.nd.narrow .nd-cols{grid-template-columns:1fr}
+.nd.narrow .nd-cols>div+div{margin-top:8px}
+.nd.narrow .nd-cb{width:38px;height:38px}
+.nd.narrow .nd-badge{font-size:12px;height:32px;padding:0 13px 0 9px}
+
+@media (prefers-reduced-motion:reduce){.nd *{animation:none!important}.nd-panel{transition:opacity .15s!important}}

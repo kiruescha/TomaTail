@@ -24,7 +24,7 @@
    PICTURE real screen recordings of the notch, framed like a Mac screen
    COLOUR warm white ground (mole), black panels, tomato orange accent, gecko green support
    TYPE Apple system font (no external fonts, nothing loaded from third parties)
-   LAYOUT centred hero with big framed video beneath; alternating video/text rows; pet cards; OSS band; CTA; footer */
+   LAYOUT centred hero with a live notch demo beneath (notch-demo.js/.css: fisheye MacBook edge, the app's notch working in the browser); alternating video/text rows; pet cards; OSS band; CTA; footer */
 :root{color-scheme:light dark;--bg:light-dark(#fbfaf6,#0c0c0d);--ink:light-dark(#141414,#f3f2ee);--mute:light-dark(#5d5b55,#a6a49d);--line:light-dark(#e6e3da,#26262a);--card:light-dark(#ffffff,#161618);--tint:light-dark(#f3f0e7,#141416);--tom:#ff8a0a;--tomd:light-dark(#d96a00,#ff9f2e);--leaf:light-dark(#4f8a2e,#9ccc74);--ref:light-dark(#2b59d6,#86a6ff);--refbg:light-dark(#e9efff,#18213b);--desk:light-dark(#ecebe5,#26282c)}
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
@@ -56,14 +56,12 @@ nav .kofi{margin-left:4px}
 .btn.sm{min-height:36px;padding:0 14px;font-size:14px;border-radius:10px}
 .star{font-size:13px;color:var(--mute);border-left:1px solid var(--line);padding-left:8px;margin-left:2px}
 /* hero */
-.hero{text-align:center;padding-bottom:0}
+.hero{text-align:center}
 .hero h1{font-size:clamp(46px,8vw,92px);font-weight:800;letter-spacing:-.04em}
 .appicon{display:block;margin:0 auto 18px;width:clamp(88px,11vw,128px);height:auto;filter:drop-shadow(0 12px 28px rgba(0,0,0,.28))}
 .hero .lead{margin:18px auto 0}
 .cta{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:30px}
 .req{margin-top:14px;font-size:14px;color:var(--mute)}
-.screen{margin:clamp(36px,5vw,60px) auto 0;max-width:1040px;border-radius:22px 22px 0 0;padding:12px 12px 0;background:#0b0b0c;box-shadow:0 0 0 1px #000,0 30px 60px -30px rgba(0,0,0,.45)}
-.screen video,.screen img{display:block;width:100%;border-radius:12px 12px 0 0;aspect-ratio:11/7;object-fit:cover;background:#111}
 /* features */
 .row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:clamp(28px,5vw,72px);align-items:center}
 .row+.row{margin-top:clamp(56px,8vw,110px)}
@@ -113,9 +111,10 @@ footer nav{all:unset;display:flex;flex-wrap:wrap;gap:18px}
 footer a{text-decoration:none}footer a:hover{color:var(--ink)}
 footer .social{gap:14px;align-items:center}footer .social a{display:flex;padding:4px}footer .social svg{display:block}
 @media(max-width:820px){.row,.oss .split{grid-template-columns:1fr}.row.flip .txt{order:0}.why{grid-template-columns:repeat(2,minmax(0,1fr))}.links a.hide{display:none}}
-@media(max-width:560px){.why{grid-template-columns:1fr}.star{display:none}nav .wrap{gap:8px}nav .btn.sm{padding:0 10px}.logo{margin-right:auto}.links{display:none}nav .wrap{justify-content:space-between}.screen{border-radius:14px 14px 0 0;padding:7px 7px 0}}
+@media(max-width:560px){.why{grid-template-columns:1fr}.star{display:none}nav .wrap{gap:8px}nav .btn.sm{padding:0 10px}.logo{margin-right:auto}.links{display:none}nav .wrap{justify-content:space-between}.nd{border-radius:16px}}
 @media(prefers-reduced-motion:reduce){video{animation:none}}
 </style>
+<link rel="stylesheet" href="notch-demo.css">
 </head>
 <body>
 
@@ -138,7 +137,7 @@ footer .social{gap:14px;align-items:center}footer .social a{display:flex;padding
       <a class="btn sec" href="https://github.com/kiruescha/TomaTail">View on GitHub</a>
     </div>
     <p class="req">Free and open source · macOS 14 or newer · Apple silicon and Intel</p>
-    <div class="screen"><video src="media/notch-home.mp4" autoplay muted loop playsinline poster=""></video></div>
+    <div class="nd" data-notch-demo><noscript><video src="media/notch-home.mp4" autoplay muted loop playsinline style="display:block;width:100%;height:100%;object-fit:cover"></video></noscript></div>
   </div>
 </header>
 
@@ -233,6 +232,7 @@ footer .social{gap:14px;align-items:center}footer .social a{display:flex;padding
 
 
 <script src="pets.js"></script>
+<script src="notch-demo.js"></script>
 <script>
 {
   if(matchMedia('(prefers-reduced-motion: reduce)').matches)document.querySelectorAll('video').forEach(v=>{v.removeAttribute('autoplay');v.controls=true;v.pause()});

@@ -152,7 +152,7 @@ class Lizard {
     const s = this.S(g.front ? T_SHOULDER : T_HIP), a = g.front ? 0.75 : 2.3;
     return [s.f[0] * Math.cos(a) + s.n[0] * g.side * Math.sin(a), s.f[1] * Math.cos(a) + s.n[1] * g.side * Math.sin(a)];
   }
-  openness() { return this.blink > 0 ? Math.abs(this.blink - 0.1) / 0.1 : 1; }
+  openness() { return (this.blink > 0 ? Math.abs(this.blink - 0.1) / 0.1 : 1) * (1 - (this.doze || 0)); }
 }
 
 /* body outline from samples, with breathing */
@@ -278,10 +278,11 @@ function chamBody(ctx, c, pts, P) {
   ctx.fillStyle = P.ridge; ctx.beginPath(); smoothClosed(ctx, [...cq.map(([s, w]) => [s.p[0] + s.n[0] * w, s.p[1] + s.n[1] * w]), ...cq.slice(1, -1).reverse().map(([s, w]) => [s.p[0] - s.n[0] * w, s.p[1] - s.n[1] * w])]); ctx.fill();
   return S;
 }
-function chamEye(ctx, e, P, L) {
+function chamEye(ctx, e, P, L, shut = 0) {
   ctx.fillStyle = P.fold; ctx.beginPath(); circle(ctx, e.c, e.r); ctx.fill();
   ctx.fillStyle = P.body; ctx.beginPath(); circle(ctx, e.c, e.r * 0.86); ctx.fill();
   ctx.strokeStyle = P.fold; ctx.lineWidth = 0.004 * L; ctx.beginPath(); circle(ctx, e.c, e.r * 0.6); ctx.stroke();
+  if (shut > 0.6) { ctx.lineWidth = 0.007 * L; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(e.c[0] - e.r * 0.32, e.c[1]); ctx.lineTo(e.c[0] + e.r * 0.32, e.c[1]); ctx.stroke(); return; }
   const o = [e.c[0] + Math.cos(e.dir) * e.r * 0.36, e.c[1] + Math.sin(e.dir) * e.r * 0.36], rs = e.r * 0.36;
   ctx.fillStyle = '#fcfaf2'; ctx.beginPath(); circle(ctx, o, rs * 1.15); ctx.fill();
   ctx.fillStyle = '#f0c25e'; ctx.beginPath(); circle(ctx, o, rs * 0.8); ctx.fill();
@@ -296,7 +297,7 @@ function drawChameleon(ctx, c, shadow, W, H) {
     ctx.strokeStyle = '#e6808f'; ctx.lineCap = 'round'; ctx.lineWidth = 0.014 * L; ctx.beginPath(); ctx.moveTo(...base); ctx.lineTo(...tip); ctx.stroke();
     ctx.fillStyle = '#cc6175'; ctx.beginPath(); circle(ctx, tip, 0.022 * L); ctx.fill();
   }
-  const draw = P => { const S = chamBody(ctx, c, pts, P); for (const e of chamEyes(c, S)) chamEye(ctx, e, P, L); };
+  const draw = P => { const S = chamBody(ctx, c, pts, P); for (const e of chamEyes(c, S)) chamEye(ctx, e, P, L, c.doze || 0); };
   if (c.wave < 1.05) {
     draw(c.prev);
     const left = [], right = [];
@@ -523,25 +524,226 @@ const scenes = {
   }
 };
 
-/* ---------- runner: one loop, only visible canvases animate ---------- */
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const live = [];
-for (const cv of document.querySelectorAll('canvas[data-pet]')) {
-  const item = { cv, ctx: cv.getContext('2d'), off: document.createElement('canvas'), scene: null, visible: false };
-  item.offCtx = item.off.getContext('2d');
-  const setup = () => {
-    const r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (r.width < 10) return;
-    item.W = r.width; item.H = r.height; item.dpr = dpr;
-    cv.width = item.off.width = Math.round(r.width * dpr); cv.height = item.off.height = Math.round(r.height * dpr);
-    item.scene = scenes[cv.dataset.pet](r.width, r.height);
-    for (let i = 0; i < (reduce ? 260 : 40); i++) item.scene.step(1 / 60);
-    render(item);
+/* ---------- pets that live on the page: in the notch's room, and out on the screen ---------- */
+/* Behaviour follows the app: wanders, rests and looks around at home; sleeps during focus
+   (a "z" over its head); plays on a break; out on the desktop the gecko chases and pounces on
+   the pointer, the chameleon creeps closer and catches a resting pointer with its tongue. */
+function makeLizard(kind, L, x, y, ang) {
+  return kind === 'chameleon'
+    ? new Lizard(L, x, y, ang, { kind, widths: CHAM_W, stepTime: 0.32, stride: 0.045, curl: 0, curlSide: 1, eyeDir: [ang, ang], pal: CHAM[0], prev: CHAM[0], wave: 2, palI: 0, tongue: 0, tongueTarget: null, fly: null, doze: 0 })
+    : new Lizard(L, x, y, ang, { kind, widths: GECKO_W, stepTime: 0.085, stride: 0.06, doze: 0 });
+}
+/* the room's lamp colour decides the chameleon's colour, as in the app (warm in focus, green on a break) */
+const TINT_PAL = { focus: 2, break: 0, long: 1 };
+function recolour(c, i) { if (c.kind !== 'chameleon' || c.palI === i) return; c.prev = c.pal; c.palI = i; c.pal = CHAM[i]; c.wave = 0; }
+function drawZ(ctx, head, L, t) {
+  ctx.save(); ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.textAlign = 'center';
+  for (let i = 0; i < 3; i++) {
+    const u = (t * 0.45 + i / 3) % 1, sz = L * (0.07 + 0.05 * u);
+    ctx.globalAlpha = Math.sin(Math.PI * u) * 0.8;
+    ctx.font = '700 ' + sz.toFixed(1) + 'px ui-rounded,-apple-system,system-ui,sans-serif';
+    ctx.fillText('z', head[0] + L * (0.1 + 0.12 * u) + Math.sin(u * 6) * L * 0.02, head[1] - L * (0.08 + 0.3 * u));
+  }
+  ctx.restore();
+}
+function drawLizard(ctx, p, shadow, W, H) { if (p.kind === 'chameleon') drawChameleon(ctx, p, shadow, W, H); else drawGecko(ctx, p, shadow); }
+/* walk, rest, look around inside a box */
+function wanderer(p, box) {
+  let target = null, rest = rnd(0.4, 1.4), lookT = 0;
+  return {
+    step(dt, pace, look) {
+      const L = p.L;
+      if (!target) {
+        p.v = lerp(p.v, 0, 1 - Math.exp(-dt * 8));
+        rest -= dt; lookT -= dt;
+        if (lookT < 0) { p.look = look || [p.pts[0][0] + rnd(-1, 1) * L, p.pts[0][1] + rnd(-1, 1) * L]; lookT = rnd(0.8, 2); if (p.kind === 'chameleon') p.eyeDir = [p.heading + rnd(-1.5, 1.5), p.heading + rnd(-1.5, 1.5)]; }
+        if (look) p.look = look;
+        if (rest < 0) { let q, n = 0; do { q = [rnd(box[0], box[2]), rnd(box[1], box[3])]; } while (Math.hypot(q[0] - p.pts[0][0], q[1] - p.pts[0][1]) < 0.4 * L && ++n < 20); target = q; }
+        if (p.kind === 'chameleon') p.curl = Math.min(1, p.curl + dt * 0.6);
+        return;
+      }
+      const d = p.steer(target, p.kind === 'chameleon' ? 1.4 : 4, dt);
+      const v = p.kind === 'chameleon' ? 0.2 * L * pace * (0.5 + 0.5 * Math.sin(p.time * 5.2)) : Math.min(0.55 * L * pace, d * 3);
+      p.v = lerp(p.v, v, 1 - Math.exp(-dt * 6));
+      if (p.kind === 'chameleon') p.curl = Math.max(0, p.curl - dt * 0.8);
+      p.look = look || target;
+      if (d < 0.06 * L) { target = null; rest = rnd(1.2, 3.6) / pace; }
+    },
+    clear() { target = null; rest = rnd(0.3, 1); }
   };
-  item.setup = setup;
-  const ro = new ResizeObserver(() => { if (Math.abs(cv.getBoundingClientRect().width - (item.W || 0)) > 2) setup(); }); ro.observe(cv);
-  const io = new IntersectionObserver(es => { item.visible = es[0].isIntersecting; }); io.observe(cv);
-  live.push(item);
+}
+/* gecko: dash after a point, freeze, dash again; pounce when it holds still */
+function chaser(p) {
+  let runFor = rnd(0.5, 1), freeze = 0, lunge = 0, cool = 0;
+  return {
+    step(dt, c, still, pace) {
+      const L = p.L, h = p.pts[0], dx = c[0] - h[0], dy = c[1] - h[1], d = Math.hypot(dx, dy) || 1;
+      cool -= dt;
+      if (lunge > 0) { lunge -= dt; p.steer(c, 14, dt); p.v = 3.2 * L * pace; p.look = c; return; }
+      if (still > 0.6 && d < 0.4 * L && cool < 0) { lunge = 0.16; cool = 1.6; return; }
+      const stopAt = [c[0] - dx / d * 0.18 * L, c[1] - dy / d * 0.18 * L];
+      const dist = p.steer(stopAt, 6, dt);
+      let want = dist > 0.03 * L ? Math.min(1.5 * L * pace, dist * 4) : 0;
+      if (want > 0) { runFor -= dt; if (runFor < 0) { freeze = rnd(0.2, 0.45); runFor = rnd(0.5, 1.1); } }
+      if (freeze > 0) { freeze -= dt; want = 0; }
+      p.v = lerp(p.v, want, 1 - Math.exp(-dt * (want > p.v ? 7 : 14)));
+      p.look = c;
+    }
+  };
+}
+/* chameleon: creep closer, track with both eyes, tongue a resting point, change colour */
+function stalker(p) {
+  let shot = -1, cool = 0;
+  return {
+    step(dt, c, still, pace) {
+      const L = p.L, S = sampler(p.pts, p.heading), head = S(0).p, d = Math.hypot(c[0] - head[0], c[1] - head[1]);
+      cool -= dt;
+      chamEyes(p, S).forEach((e, i) => { const want = Math.atan2(c[1] - e.c[1], c[0] - e.c[0]); p.eyeDir[i] += wrap(want - p.eyeDir[i]) * Math.min(1, dt * (i ? 5 : 9)); });
+      if (shot >= 0) {
+        shot += dt;
+        p.tongue = shot < 0.09 ? shot / 0.09 : Math.max(0, 1 - (shot - 0.09) / 0.22);
+        if (shot > 0.35) { shot = -1; p.tongue = 0; recolour(p, (p.palI + 1) % CHAM.length); cool = 2.4; }
+        p.v = 0; return;
+      }
+      if (d > 0.62 * L) {
+        p.steer(c, 1.6, dt);
+        p.v = lerp(p.v, 0.24 * L * pace * (0.5 + 0.5 * Math.sin(p.time * 5.2)), 1 - Math.exp(-dt * 6));
+        p.curl = Math.max(0, p.curl - dt * 0.8);
+      } else {
+        p.v = lerp(p.v, 0, 1 - Math.exp(-dt * 8));
+        p.heading += clamp(wrap(Math.atan2(c[1] - head[1], c[0] - head[0]) - p.heading), -0.8 * dt, 0.8 * dt);
+        p.curl = Math.min(1, p.curl + dt * 0.7);
+        if (still > 0.8 && cool < 0 && d < 0.85 * L) { shot = 0; p.tongueTarget = c.slice(); }
+      }
+    }
+  };
+}
+const PACE = s => s && s.speed || 1;
+function roomScene(kind, W, H, st) {
+  const L = H * (kind === 'chameleon' ? 0.78 : 0.6) * (st.size || 1), p = makeLizard(kind, L, W * 0.5, H * 0.62, -0.5);
+  const box = [W * 0.22, H * 0.3, W * 0.78, H * 0.75], wander = wanderer(p, box), chase = chaser(p), stalk = stalker(p);
+  if (kind === 'chameleon') { p.palI = -1; recolour(p, TINT_PAL[st.tint] ?? 2); p.wave = 2; }
+  let t = 0;
+  return {
+    pet: p,
+    step(dt) {
+      t += dt;
+      const pace = PACE(st), sleep = st.mood === 'sleep', ptr = st.pointer && [st.pointer.x, st.pointer.y];
+      p.doze = clamp(p.doze + (sleep ? dt * 1.2 : -dt * 3), 0, 1);
+      recolour(p, TINT_PAL[st.tint] ?? 2);
+      if (p.kind === 'chameleon') p.wave = Math.min(2, p.wave + dt * 0.55);
+      if (sleep) { p.v = lerp(p.v, 0, 1 - Math.exp(-dt * 6)); if (p.kind === 'chameleon') p.curl = Math.min(1, p.curl + dt * 0.5); wander.clear(); }
+      else if (st.mood === 'play' && ptr) (p.kind === 'chameleon' ? stalk : chase).step(dt, ptr, st.still || 0, pace);
+      else wander.step(dt, st.mood === 'play' ? pace * 1.5 : pace, ptr);
+      /* keep the head in the room */
+      const h = p.pts[0];
+      if (h[0] < W * 0.1 || h[0] > W * 0.9 || h[1] < H * 0.14 || h[1] > H * 0.88) p.steer([W / 2, H / 2], 8, dt);
+      p.move(dt);
+    },
+    draw(ctx, shadow) { drawLizard(ctx, p, shadow, W, H); if (p.doze > 0.6) drawZ(ctx, p.pts[0], p.L, t); }
+  };
+}
+function deskScene(kind, W, H, st, from) {
+  const L = clamp(Math.min(W, H * 1.5) * 0.1, 64, 150) * (st.size || 1) * (kind === 'chameleon' ? 1.25 : 1);
+  const start = from ? [from.x, from.y] : [W / 2, H * 0.1];
+  const p = makeLizard(kind, L, start[0], start[1], Math.PI / 2);
+  const box = [W * 0.12, Math.max(start[1] + L, H * 0.3), W * 0.88, H * 0.86];
+  const wander = wanderer(p, box), chase = chaser(p), stalk = stalker(p);
+  let mode = 'enter', home = null, done = null;
+  return {
+    pet: p,
+    get gone() { return mode === 'gone'; },
+    recall(q, cb) { home = [q.x, q.y]; done = cb; mode = 'home'; },
+    step(dt) {
+      const pace = PACE(st), ptr = st.follows !== false && st.pointer ? [st.pointer.x, st.pointer.y] : null;
+      if (p.kind === 'chameleon') p.wave = Math.min(2, p.wave + dt * 0.55);
+      if (mode === 'enter') {
+        const goal = [start[0], start[1] + 0.95 * L], d = p.steer(goal, 3, dt);
+        p.v = lerp(p.v, (p.kind === 'chameleon' ? 0.55 : 0.9) * L * pace, 1 - Math.exp(-dt * 6));
+        if (d < 0.1 * L) mode = 'free';
+      } else if (mode === 'home') {
+        const d = p.steer(home, 7, dt);
+        p.v = lerp(p.v, Math.min((p.kind === 'chameleon' ? 0.45 : 1.3) * L * pace, d * 5 + 0.2 * L), 1 - Math.exp(-dt * 6));
+        p.look = home;
+        if (p.kind === 'chameleon') p.curl = Math.max(0, p.curl - dt);
+        if (d < 0.08 * L) { mode = 'gone'; const f = done; done = null; f && f(); }
+      } else if (mode === 'free') {
+        if (ptr) (p.kind === 'chameleon' ? stalk : chase).step(dt, ptr, st.still || 0, pace);
+        else wander.step(dt, pace, null);
+        const h = p.pts[0];
+        if (h[0] < W * 0.04 || h[0] > W * 0.96 || h[1] < start[1] + 0.3 * L || h[1] > H * 0.96) p.steer([W / 2, H * 0.55], 9, dt);
+      }
+      if (mode !== 'gone') p.move(dt);
+    },
+    draw(ctx, shadow) { if (mode !== 'gone' && st.visible !== false) drawLizard(ctx, p, shadow, W, H); }
+  };
+}
+
+/* =====================================================================================
+   PUBLIC INTERFACE: the only thing the rest of the site uses.
+   To change how pets are drawn (sprites, a bone rig, Lottie, video…), write a new file
+   that defines window.TomatailPets with the same three members and load it instead of
+   this one. Nothing else on the page needs to change.
+
+   TomatailPets.kinds                 ['gecko', 'chameleon', 'snake']
+   TomatailPets.supports(kind, place) true if that pet can appear there
+   TomatailPets.mount(host, opts)     draws a pet inside the element `host` (it fills it)
+     opts.kind   'gecko' | 'chameleon' | 'snake'
+     opts.place  'card'  a scripted scene for the pet cards (plays by itself)
+                 'room'  living in the notch's little room
+                 'desk'  out on the screen; opts.from = {x, y} where it climbs out (host px)
+     returns a handle:
+       set(state)  any of: { kind, size (0.7..1.4), speed (0.6..1.5),
+                     mood: 'awake' | 'sleep' | 'play', tint: 'focus' | 'break' | 'long',
+                     pointer: {x, y} in host px or null, still: seconds the pointer has rested,
+                     follows: bool (chase the pointer), visible: bool }
+       recall({x, y}, done)  desk only: walk to that point (into the notch), then call done()
+       destroy()
+   A <canvas data-pet="gecko"> or <div data-pet="gecko"> on the page is mounted as a card.
+   ===================================================================================== */
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const live = new Set();
+const PLACES = { card: k => k in scenes, room: k => k === 'gecko' || k === 'chameleon', desk: k => k === 'gecko' || k === 'chameleon' };
+function mount(host, opts = {}) {
+  const place = opts.place || 'card';
+  const cv = host.tagName === 'CANVAS' ? host : host.appendChild(document.createElement('canvas'));
+  if (cv !== host) cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none';
+  const it = { host, cv, ctx: cv.getContext('2d'), off: document.createElement('canvas'), scene: null, visible: false, place, st: Object.assign({ kind: 'gecko', size: 1, speed: 1, mood: 'awake', tint: 'focus', pointer: null, still: 0, follows: true, visible: true }, opts) };
+  it.offCtx = it.off.getContext('2d');
+  const build = keep => {
+    const r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = cv.offsetWidth || r.width, H = cv.offsetHeight || r.height;
+    if (W < 10 || H < 10) return;
+    const old = it.scene && it.scene.pet, oldW = it.W, oldH = it.H;
+    it.W = W; it.H = H; it.dpr = dpr;
+    cv.width = it.off.width = Math.round(W * dpr); cv.height = it.off.height = Math.round(H * dpr);
+    const k = it.st.kind;
+    if (place === 'card') { it.scene = scenes[k](W, H); for (let i = 0; i < (reduce ? 260 : 40); i++) it.scene.step(1 / 60); }
+    else if (place === 'room') { it.scene = roomScene(k, W, H, it.st); for (let i = 0; i < 30; i++) it.scene.step(1 / 60); }
+    else {
+      let from = it.st.from;
+      if (keep && old && !it.scene.gone) from = { x: old.pts[0][0] * W / oldW, y: old.pts[0][1] * H / oldH };
+      it.scene = deskScene(k, W, H, it.st, from);
+    }
+    render(it);
+  };
+  it.build = build;
+  it.ro = new ResizeObserver(() => { const w = cv.offsetWidth, h = cv.offsetHeight; if (Math.abs(w - (it.W || 0)) > 2 || Math.abs(h - (it.H || 0)) > 2) build(true); });
+  it.ro.observe(cv);
+  it.io = new IntersectionObserver(es => { it.visible = es[es.length - 1].isIntersecting; }); it.io.observe(cv);
+  live.add(it);
+  build(false);
+  if (!running) { running = true; last = performance.now(); requestAnimationFrame(frame); }
+  return {
+    set(s) {
+      const rebuild = (s.kind && s.kind !== it.st.kind) || (s.size && s.size !== it.st.size);
+      Object.assign(it.st, s);
+      if (rebuild) build(true);
+    },
+    info() { const pt = it.scene && it.scene.pet; return pt ? { x: pt.pts[0][0], y: pt.pts[0][1], v: pt.v, gone: !!it.scene.gone, st: it.st } : null; },
+    recall(q, done) { if (it.scene && it.scene.recall) it.scene.recall(q, done); else if (done) done(); },
+    destroy() { live.delete(it); it.ro.disconnect(); it.io.disconnect(); if (cv !== host) cv.remove(); }
+  };
 }
 function render(it) {
   const { ctx, offCtx, dpr } = it;
@@ -553,12 +755,13 @@ function render(it) {
   };
   it.scene.draw(ctx, shadow);
 }
-let last = performance.now();
+let last = performance.now(), running = false;
 function frame(now) {
   const dt = Math.min(1 / 30, (now - last) / 1000); last = now;
-  for (const it of live) if (it.scene && it.visible) { it.scene.step(dt); render(it); }
-  requestAnimationFrame(frame);
+  for (const it of live) if (it.scene && it.visible && !(reduce && it.place === 'card')) { it.scene.step(dt); render(it); }
+  if (live.size) requestAnimationFrame(frame); else running = false;
 }
-if (!reduce) requestAnimationFrame(frame);
-window.__pets = { live, scenes };
+
+window.TomatailPets = { kinds: Object.keys(scenes), supports: (kind, place) => !!(PLACES[place] && PLACES[place](kind)), mount };
+for (const el of document.querySelectorAll('[data-pet]')) mount(el, { kind: el.dataset.pet, place: 'card' });
 }
