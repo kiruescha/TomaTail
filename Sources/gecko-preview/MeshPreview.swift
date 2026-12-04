@@ -124,3 +124,77 @@ func renderMeshPreviews(to dir: URL, seconds: Double) {
     }
     print(String(format: "paint only: %.2f ms per frame (layer %dx%d px)", Date().timeIntervalSince(t0) / Double(n) * 1000, w, h))
 }
+
+/// `gecko-preview <dir> --walk-study`: the painted chameleon and the gecko
+/// walking side by side at 60 fps, camera following each (walk/frames-*/).
+func renderWalkStudy(to dir: URL) {
+    guard let rig = loadPaintedRig() else { print("no rig"); exit(1) }
+    ChameleonPet.paintedRig = rig
+    let bg = RGBA(0.93, 0.93, 0.91)
+    let stage = Rect(x: 0, y: 0, width: 3000, height: 2000)
+    for kind in ["chameleon", "gecko"] {
+        let frames = dir.appendingPathComponent("frames-\(kind)", isDirectory: true)
+        try? FileManager.default.removeItem(at: frames)
+        try? FileManager.default.createDirectory(at: frames, withIntermediateDirectories: true)
+        let sim = GeckoSimulation(settings: .init(length: 150), world: World(areas: [stage]), start: stage.center, heading: 0.2, seed: 9)
+        let pet: Pet = kind == "chameleon" ? ChameleonPet(simulation: sim, seed: 9) : GeckoPet(simulation: sim)
+        for _ in 0..<30 { pet.update(dt: 1.0 / 60, context: PetContext()) }
+        sim.force(.walk)
+        var camera = pet.layers[0].bounds.center
+        for f in 0..<360 {
+            if f % 120 == 0 { sim.force(.walk) }
+            pet.update(dt: 1.0 / 60, context: PetContext())
+            let l = pet.layers[0]
+            // A camera that glides with the walk (no lag, no shake): the
+            // body's average position over the last half second.
+            camera = Vec2.lerp(camera, sim.locomotion.position, 0.25)
+            let view = Rect(x: camera.x - 130, y: camera.y - 90, width: 260, height: 180)
+            if let img = ImageExport.render(area: view, scale: 3, background: bg, draw: { l.paint($0) }) {
+                ImageExport.writePNG(img, to: frames.appendingPathComponent(String(format: "%04d.png", f)))
+            }
+        }
+        print("wrote \(frames.path)")
+    }
+}
+
+/// `--walk-trace`: per-frame numbers of a chameleon walk (speed, rock, heading turn).
+func traceWalk() {
+    let stage = Rect(x: 0, y: 0, width: 3000, height: 2000)
+    let sim = GeckoSimulation(settings: .init(length: 150), world: World(areas: [stage]), start: stage.center, heading: 0.2, seed: 9)
+    let pet = ChameleonPet(simulation: sim, seed: 9)
+    for _ in 0..<30 { pet.update(dt: 1.0 / 60, context: PetContext()) }
+    sim.force(.walk)
+    var last = sim.locomotion.position, lastHead = pet.head
+    for f in 0..<180 {
+        pet.update(dt: 1.0 / 60, context: PetContext())
+        let p = sim.locomotion.position
+        if f % 3 == 0 {
+            print(String(format: "%3d body %.2f pt/f  head %.2f pt/f  rock %.2f  state %@  planted %d", f, p.distance(to: last), pet.head.distance(to: lastHead),
+                         pet.look.rock.length, sim.state.rawValue, sim.gait.legs.filter(\.isPlanted).count))
+        }
+        last = p; lastHead = pet.head
+    }
+}
+
+/// `--tongue-debug`: where the head, body and fly are when the tongue goes out.
+func debugTongue() {
+    guard let rig = loadPaintedRig() else { print("no rig"); exit(1) }
+    ChameleonPet.paintedRig = rig
+    let sim = GeckoSimulation(settings: .init(length: 150), world: World(areas: [Rect(x: 0, y: 0, width: 1200, height: 800)]), start: Vec2(600, 400), heading: 0.5, seed: 12)
+    let pet = ChameleonPet(simulation: sim, seed: 12)
+    var t = 0.0
+    while t < 120 {
+        pet.update(dt: 1.0 / 60, context: PetContext()); t += 1.0 / 60
+        if pet.look.fly != nil && pet.look.tongueOut > 0.6 { break }
+    }
+    let p = sim.locomotion.position, h = pet.head
+    print("body", p, "head", h, "heading", sim.locomotion.heading, "head-body angle", (h - p).angle)
+    let l = pet.layers[0]
+    let area = Rect(x: h.x - 200, y: h.y - 200, width: 400, height: 400)
+    if let img = ImageExport.render(area: area, scale: 2, background: RGBA(0.93, 0.93, 0.91), draw: { c in
+        l.paint(c)
+        c.fill(.circle(h, 4), color: RGBA(0, 0, 1))
+        c.fill(.circle(p + Vec2.fromAngle(sim.locomotion.heading) * 40, 4), color: RGBA(1, 0, 0))
+    }) { ImageExport.writePNG(img, to: URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("tongue-debug.png")) }
+    print("fly", pet.look.fly as Any, "tip", pet.look.tongueTip as Any, "bounds", pet.layers[0].bounds.center)
+}

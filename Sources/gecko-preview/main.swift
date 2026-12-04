@@ -32,6 +32,12 @@ if args.contains("--icon") {
     renderAppIcon(to: out)
     exit(0)
 }
+if args.contains("--walk-trace") { traceWalk(); exit(0) }
+if args.contains("--tongue-debug") { debugTongue(); exit(0) }
+if args.contains("--walk-study") {
+    renderWalkStudy(to: out.appendingPathComponent("walk", isDirectory: true))
+    exit(0)
+}
 if args.contains("--mesh") {
     let i = args.firstIndex(of: "--mesh")!
     let secs = i + 1 < args.count ? Double(args[i + 1]) ?? 14 : 14

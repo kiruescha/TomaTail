@@ -212,7 +212,7 @@ for name in ["head", "front_left_leg", "front_right_leg", "back_left_leg", "back
     if name == "head":
         a = np.asarray(crop)[..., 3] > 128
         yy, xx = np.nonzero(a)
-        entry["snout"] = [float(CX - x0), float(yy.min() - y0)]
+        entry["snout"] = [float(CX - x0), float(yy.min())]  # yy is already in the crop
     else:
         bones = [[float(x - x0), float(y - y0)] for x, y in BONES[name]]
         entry["bones"] = bones

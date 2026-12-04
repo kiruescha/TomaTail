@@ -155,15 +155,20 @@ extension CGCanvas {
             pts.removeAll()
         }
         guard let image = CGPetBitmap.makeImage(target.pixels, width: w, height: h) else { return }
-        let rect = CGRect(x: minX, y: minY, width: Double(w), height: Double(h)).applying(m.inverted())
+        // Draw in device space: the raster's rows run top first there no
+        // matter how the user space is flipped (a flipped view, an export).
+        let rect = CGRect(x: minX, y: minY, width: Double(w), height: Double(h))
         context.saveGState()
+        context.concatenate(m.inverted())
         context.interpolationQuality = .none
         if let shadow, let mask = target.alphaMask() {
             // A flat shadow: the pet's own outline, offset and filled.
+            let o = CGSize(width: m.a * shadow.offset.x + m.c * shadow.offset.y, height: m.b * shadow.offset.x + m.d * shadow.offset.y)
+            let r = rect.offsetBy(dx: o.width, dy: o.height)
             context.saveGState()
-            context.clip(to: rect.offsetBy(dx: shadow.offset.x, dy: shadow.offset.y), mask: mask)
+            context.clip(to: r, mask: mask)
             context.setFillColor(shadow.color.cgColor)
-            context.fill(rect.offsetBy(dx: shadow.offset.x, dy: shadow.offset.y))
+            context.fill(r)
             context.restoreGState()
         }
         context.draw(image, in: rect)

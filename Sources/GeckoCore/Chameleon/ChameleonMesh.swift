@@ -131,16 +131,6 @@ public struct ChameleonMeshPainter {
         return t0 + (row - tailBase) / (tip - tailBase) * (1 - t0)
     }
 
-    /// The simulated leg's bone angles at rest, relative to the body's
-    /// forward direction (see `GeckoSimulation.idealFeet` and its leg IK).
-    static func simRestAngles(_ id: LegID) -> (upper: Double, lower: Double) {
-        let fwd = Vec2(1, 0)
-        let foot = fwd.rotated(by: (id.isFront ? 0.95 : 2.25) * id.side) * BodyPlan.limbReach
-        let hint = fwd * (id.isFront ? -1 : 1) + fwd.perpendicular * (id.side * 0.8)
-        let knee = LimbIK.joint(root: .zero, end: foot, upper: BodyPlan.upperLimb, lower: BodyPlan.lowerLimb, bendHint: hint)
-        return (knee.angle, (foot - knee).angle)
-    }
-
     func layout(_ pose: GeckoPose, look: ChameleonLook) -> Layout? {
         let shape = ChameleonPainter.Shape(pose: pose, look: look)
         guard shape.samples.count > 3 else { return nil }
@@ -166,14 +156,26 @@ public struct ChameleonMeshPainter {
             let base = Affine2(x: -at.left * k, y: -at.fwd * k, sending: Vec2(s.pivot[0], s.pivot[1]), to: at.point)
             let j0 = base.apply(Vec2(bones[0][0], bones[0][1]))
             let j1 = base.apply(Vec2(bones[1][0], bones[1][1]))
-            let rest = Self.simRestAngles(leg.id)
-            let upper = at.fwd.signedAngle(to: leg.knee - leg.attach)
-            let lower = at.fwd.signedAngle(to: leg.foot - leg.knee)
-            let d1 = GMath.clamp(GMath.wrapAngle(upper - rest.upper), -1.3, 1.3)
-            let d2 = GMath.clamp(GMath.wrapAngle(lower - rest.lower), -1.5, 1.5)
-            let reach = (leg.foot - leg.attach).length / (BodyPlan.limbReach * L)
-            let st = GMath.clamp(reach, 0.88, 1.12) * (1 + 0.08 * leg.lift)
-            let j1Posed = j0 + (j1 - j0).rotated(by: d1) * st
+            let j2 = base.apply(Vec2(bones[2][0], bones[2][1]))
+            // Two-bone IK with the painted bone lengths, from the painted
+            // shoulder/hip to the simulated foot: planted feet stay put on the
+            // desktop while the body walks over them (no sliding), and the
+            // elbow/knee bends to the same side as in the painting.
+            let upperLen = (j1 - j0).length, lowerLen = (j2 - j1).length
+            // The foot goes where the painting has it, moved by however far
+            // the simulated foot is from its own resting spot: at rest the leg
+            // is exactly as painted, and a planted foot stays put in the world.
+            let restAngle = (leg.id.isFront ? 0.95 : 2.25) * leg.id.side
+            let simRestFoot = leg.attach + at.fwd.rotated(by: restAngle) * (BodyPlan.limbReach * L)
+            let target = j2 + (leg.foot - simRestFoot)
+            let dist = (target - j0).length
+            let st = GMath.clamp(dist / (0.97 * (upperLen + lowerLen)), 1, 1.15) * (1 + 0.06 * leg.lift)
+            let side: Double = (j2 - j0).cross(j1 - j0) >= 0 ? 1 : -1
+            let hint = (target - j0).normalized(or: j2 - j0).perpendicular * side
+            let j1Posed = LimbIK.joint(root: j0, end: target, upper: upperLen * st, lower: lowerLen * st, bendHint: hint)
+            let j2Posed = j1Posed + (target - j1Posed).normalized(or: j2 - j1) * (lowerLen * st)
+            let d1 = (j1 - j0).signedAngle(to: j1Posed - j0)
+            let d2 = (j2 - j1).signedAngle(to: j2Posed - j1Posed)
             let positions = zip(mesh.vertices, mesh.lowerWeights).map { v, w -> Vec2 in
                 let x = base.apply(Vec2(v[0], v[1]))
                 let a = j0 + (x - j0).rotated(by: d1) * st
