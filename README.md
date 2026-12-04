@@ -61,8 +61,6 @@ Tomatail's code is free and open source under the [GNU General Public License v3
 
 The artwork (the app icon, the pets' pictures, screenshots and videos) and the name and logo "Tomatail" are not covered by the GPL: all rights reserved, see [ASSETS-LICENSE.md](ASSETS-LICENSE.md). If you fork Tomatail, please use a different name and icon.
 
-Versions up to and including v0.1.0 were released under the MIT License, and those releases remain under MIT.
-
 The notch shape is adapted from [DynamicNotchKit](https://github.com/MrKai77/DynamicNotchKit) (MIT); see [ThirdPartyNotices.md](ThirdPartyNotices.md).
 
 Tomatail is an independent project and isn't affiliated with Apple. Mac and macOS are trademarks of Apple Inc.
