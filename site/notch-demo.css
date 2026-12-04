@@ -2,11 +2,12 @@
    Geometry (lens, rim, notch shape) is computed in notch-demo.js; this file only styles.
    Colours and type follow the app's NotchStyle: system tints on black, SF Pro Rounded. */
 .nd{--focus:#ff9f0a;--break:#30d158;--long:#64d2ff;--tint:var(--focus);--sec:rgba(255,255,255,.55);--ter:rgba(255,255,255,.32);--fill:rgba(255,255,255,.1);
-  position:relative;margin:clamp(36px,5vw,60px) auto 0;max-width:1120px;aspect-ratio:16/10;border-radius:22px;overflow:hidden;background:#030304;
-  box-shadow:0 0 0 1px rgba(0,0,0,.6),0 40px 80px -40px rgba(0,0,0,.55);perspective:1400px;perspective-origin:50% 40%;
+  position:relative;margin:clamp(36px,5vw,60px) 0 0 calc(50% - 50vw);width:100vw;height:clamp(480px,50vw,860px);overflow:hidden;background:var(--nd-out,#050506);perspective:1400px;perspective-origin:50% 40%;
   font:500 12px/1.2 ui-rounded,"SF Pro Rounded",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#fff;text-align:left;
   -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation;isolation:isolate}
-.nd.narrow{aspect-ratio:auto;height:var(--nd-h,560px)}
+.nd.narrow{height:var(--nd-h,560px)}
+/* the screen fades into the page below it */
+.nd::after{content:"";position:absolute;left:0;right:0;bottom:0;height:16%;background:linear-gradient(transparent,var(--bg,#0b0b0c));pointer-events:none;z-index:2}
 .nd *{box-sizing:border-box}
 :where(.nd) button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
 .nd [hidden]{display:none!important}
@@ -34,7 +35,7 @@
 @keyframes nd-blink{0%,100%{transform:none}40%,55%{transform:scaleY(.1)}}
 
 /* compact: ring left of the camera, time right (Live Activity) */
-.nd-compact{left:50%;top:0;height:var(--nh);transform:translateX(-50%);display:flex;justify-content:space-between;align-items:center;opacity:0;transition:opacity .2s}
+.nd-compact{left:50%;top:0;width:calc(var(--nw) + 116px);height:var(--nh);transform:translateX(-50%);display:flex;justify-content:space-between;align-items:center;opacity:0;transition:opacity .2s}
 .nd-island[data-phase=compact] .nd-compact{opacity:1;transition-delay:.12s}
 .nd-compact .ear{width:58px;display:grid;place-items:center}
 .nd-compact .ear:first-child{margin-top:var(--dl,0)}.nd-compact .ear:last-child{margin-top:var(--dr,0)}
@@ -75,28 +76,36 @@
 .nd-panel.set .nd-settings{position:relative;opacity:1;transform:none;pointer-events:auto}
 .nd-main{display:flex;gap:16px;align-items:center}
 
-/* the pet's room */
-.nd-room{position:relative;flex:none;width:204px;height:140px;border-radius:16px;overflow:hidden;cursor:pointer;
-  background:radial-gradient(90% 80% at 50% 0,color-mix(in srgb,var(--tint) 22%,#0d0c0a),#0b0b0b 75%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);transition:background .6s,box-shadow .2s}
-.nd-room::before{content:"";position:absolute;left:50%;top:0;width:46px;height:6px;margin-left:-23px;border-radius:0 0 5px 5px;background:#000;z-index:2}
-.nd-room.drop{box-shadow:inset 0 0 0 2px var(--tint),0 0 0 3px color-mix(in srgb,var(--tint) 30%,transparent)}
+/* the pet's room (PetRoomView): a softly lit alcove with an opening up to the notch */
+.nd-room{position:relative;flex:none;width:204px;height:140px;border-radius:18px;overflow:hidden;cursor:pointer;background:linear-gradient(rgba(255,255,255,.075),rgba(255,255,255,.035))}
+.nd-room::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:4;box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),inset 0 6px 8px -4px rgba(0,0,0,.5)}
+.nd-lamp{position:absolute;inset:0;background:radial-gradient(150px circle at 50% 20%,color-mix(in srgb,var(--tint) 16%,transparent),transparent);transition:opacity .6s}
+.nd-room.quiet .nd-lamp{opacity:.56}
+.nd-ceil{position:absolute;left:50%;top:-2px;width:34px;height:7px;margin-left:-17px;border-radius:4px;background:#000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06),0 1px 4px color-mix(in srgb,var(--tint) 25%,transparent);z-index:2}
+.nd-room.drop::before{content:"";position:absolute;inset:0;border-radius:inherit;border:2px dashed var(--tint);z-index:5;pointer-events:none}
 .nd-roompet{position:absolute;inset:0}
 .nd-room.out .nd-roompet{visibility:hidden}
-.nd-away{position:absolute;inset:0;display:none;place-content:center;text-align:center;gap:4px;color:var(--ter);font-weight:600}
-.nd-away b{color:var(--sec)}
-.nd-room.out .nd-away{display:grid}
-.nd-door{position:absolute;right:7px;top:7px;width:24px;height:24px;border-radius:50%;background:rgba(255,255,255,.1);display:grid;place-items:center;color:rgba(255,255,255,.8);z-index:3}
-.nd-door:hover{background:rgba(255,255,255,.18)}
-.nd-door svg{width:11px;height:11px;transition:transform .3s}
-.nd-room.out .nd-door svg{transform:rotate(180deg)}
-.nd-shelf{position:absolute;left:10px;bottom:9px;right:10px;display:flex;gap:6px;align-items:flex-end;z-index:3}
-.nd-file{position:relative;width:30px;height:36px;border-radius:5px;background:#f2f2f0;box-shadow:0 0 0 1.5px rgba(255,255,255,.7),0 2px 5px rgba(0,0,0,.5);display:grid;place-items:end center;padding-bottom:4px;cursor:grab;
-  font:700 7px ui-rounded,-apple-system,system-ui,sans-serif;color:#555;text-transform:uppercase;overflow:hidden;animation:nd-land .4s cubic-bezier(.3,1.4,.5,1)}
-.nd-file::before{content:"";position:absolute;right:0;top:0;width:9px;height:9px;background:linear-gradient(225deg,#3a3a3a 50%,#d7d7d4 50%)}
-.nd-file img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.nd-file .x{position:absolute;left:-5px;top:-5px;width:15px;height:15px;border-radius:50%;background:#3a3a3c;color:#fff;font-size:9px;display:none;place-items:center;box-shadow:0 0 0 1px #000}
+.nd-caption{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:max-content;display:grid;justify-items:center;gap:5px;padding:6px 10px;border-radius:99px;max-width:190px;text-align:center;z-index:3;animation:nd-fade .25s}
+.nd-caption .ic{color:var(--tint);width:14px;height:14px}.nd-caption .ic svg{width:14px;height:14px;display:block}
+.nd-caption .tx{font-weight:600;font-size:12px;color:rgba(255,255,255,.7);line-height:1.25}
+.nd-caption.drop{background:rgba(0,0,0,.6)}.nd-caption.drop .tx{color:rgba(255,255,255,.95)}
+@keyframes nd-fade{from{opacity:0}}
+.nd-door{position:absolute;right:7px;top:7px;height:20px;padding:0 6px;border-radius:10px;display:flex;align-items:center;gap:4px;background:rgba(0,0,0,.45);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);color:rgba(255,255,255,.9);z-index:6;transition:background .2s,padding .2s}
+.nd-door .ic svg{width:9.5px;height:9.5px;display:block}
+.nd-door .tx{display:none;font-size:10.5px;font-weight:600;white-space:nowrap}
+.nd-door:hover{background:color-mix(in srgb,var(--tint) 30%,transparent);padding:0 8px}.nd-door:hover .tx{display:inline}
+.nd-door.busy{color:rgba(255,255,255,.35)}
+.nd-shelf{position:absolute;left:8px;bottom:8px;right:8px;display:flex;gap:5px;align-items:flex-end;z-index:3}
+.nd-room.out .nd-shelf{display:none}
+.nd-file{position:relative;flex:none;width:32px;height:32px;border-radius:7px;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.85),0 1px 2px rgba(0,0,0,.4);background:#2a2a2c;cursor:grab;transition:transform .25s cubic-bezier(.3,1.6,.5,1);animation:nd-land .4s cubic-bezier(.3,1.4,.5,1)}
+.nd-file:hover{transform:scale(1.08)}
+.nd-file img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:7px;z-index:-1}
+.nd-file.pic{background:none}
+.nd-file i{position:absolute;left:7px;top:4px;width:18px;height:23px;border-radius:2px;background:linear-gradient(#fff,#e9e9ec);font:700 5.5px ui-rounded,-apple-system,system-ui,sans-serif;color:#6b6b70;text-transform:uppercase;display:grid;place-items:end center;padding-bottom:3px;font-style:normal;clip-path:polygon(0 0,70% 0,100% 22%,100% 100%,0 100%)}
+.nd-file .x{position:absolute;right:-5px;top:-5px;width:13px;height:13px;border-radius:50%;background:rgba(0,0,0,.7);color:#fff;display:none;place-items:center}
+.nd-file .x svg{width:7px;height:7px}
 .nd-file:hover .x{display:grid}
-.nd-more{height:22px;padding:0 7px;border-radius:11px;background:rgba(0,0,0,.6);display:grid;place-items:center;font-weight:700;color:rgba(255,255,255,.8)}
+.nd-more{padding:3px 6px;border-radius:99px;background:rgba(0,0,0,.5);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;color:rgba(255,255,255,.7)}
 @keyframes nd-land{from{transform:translateY(-30px) scale(.6);opacity:0}}
 
 /* timer */
@@ -168,7 +177,7 @@
 .nd-halo{position:absolute;left:50%;top:0;width:var(--nw);height:var(--nh);transform:translate3d(-50%,0,11px);border-radius:0 0 14px 14px;pointer-events:none;box-shadow:0 6px 22px 2px rgba(255,159,10,.0);animation:nd-halo 2.6s ease-in-out infinite}
 @keyframes nd-halo{50%{box-shadow:0 6px 22px 2px rgba(255,159,10,.35)}}
 .nd.seen .nd-halo,.nd.is-open .nd-halo,.nd.is-busy .nd-halo{display:none}
-.nd-cap{position:absolute;left:50%;bottom:14px;transform:translate3d(-50%,6px,30px);padding:6px 12px;border-radius:99px;background:rgba(0,0,0,.55);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+.nd-cap{position:absolute;left:50%;bottom:calc(16% + 6px);transform:translate3d(-50%,6px,30px);padding:6px 12px;border-radius:99px;background:rgba(0,0,0,.55);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
   font:500 12px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:rgba(255,255,255,.7);white-space:nowrap;opacity:0;transition:opacity .3s,transform .3s;pointer-events:none;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
 .nd.is-open .nd-cap{opacity:1;transform:translate3d(-50%,0,30px)}
 

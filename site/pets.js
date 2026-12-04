@@ -537,12 +537,14 @@ function makeLizard(kind, L, x, y, ang) {
 const TINT_PAL = { focus: 2, break: 0, long: 1 };
 function recolour(c, i) { if (c.kind !== 'chameleon' || c.palI === i) return; c.prev = c.pal; c.palI = i; c.pal = CHAM[i]; c.wave = 0; }
 function drawZ(ctx, head, L, t) {
-  ctx.save(); ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.textAlign = 'center';
+  /* SleepZ in the app: three small z's drifting up from the head */
+  ctx.save(); ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+  const k = Math.max(0.8, L / 110), x0 = head[0] + 16 * k, y0 = head[1] - 16 * k;
   for (let i = 0; i < 3; i++) {
-    const u = (t * 0.45 + i / 3) % 1, sz = L * (0.07 + 0.05 * u);
-    ctx.globalAlpha = Math.sin(Math.PI * u) * 0.8;
-    ctx.font = '700 ' + sz.toFixed(1) + 'px ui-rounded,-apple-system,system-ui,sans-serif';
-    ctx.fillText('z', head[0] + L * (0.1 + 0.12 * u) + Math.sin(u * 6) * L * 0.02, head[1] - L * (0.08 + 0.3 * u));
+    const u = (t / 2.4 + i / 3) % 1;
+    ctx.globalAlpha = 0.55 * Math.sin(Math.PI * u);
+    ctx.font = '700 ' + ((7 + 3 * u) * k).toFixed(1) + 'px ui-rounded,-apple-system,system-ui,sans-serif';
+    ctx.fillText('z', x0 + (6 * u + 2 * Math.sin(6 * u)) * k, y0 - 16 * u * k);
   }
   ctx.restore();
 }
@@ -649,11 +651,11 @@ function deskScene(kind, W, H, st, from) {
   const p = makeLizard(kind, L, start[0], start[1], Math.PI / 2);
   const box = [W * 0.12, Math.max(start[1] + L, H * 0.3), W * 0.88, H * 0.86];
   const wander = wanderer(p, box), chase = chaser(p), stalk = stalker(p);
-  let mode = 'enter', home = null, done = null;
+  let mode = 'enter', home = null, homeR = 0, homeT = 0, done = null;
   return {
     pet: p,
     get gone() { return mode === 'gone'; },
-    recall(q, cb) { home = [q.x, q.y]; done = cb; mode = 'home'; },
+    recall(q, cb) { home = [q.x, q.y]; homeR = q.r || 0; done = cb; mode = 'home'; homeT = 0; },
     step(dt) {
       const pace = PACE(st), ptr = st.follows !== false && st.pointer ? [st.pointer.x, st.pointer.y] : null;
       if (p.kind === 'chameleon') p.wave = Math.min(2, p.wave + dt * 0.55);
@@ -662,11 +664,16 @@ function deskScene(kind, W, H, st, from) {
         p.v = lerp(p.v, (p.kind === 'chameleon' ? 0.55 : 0.9) * L * pace, 1 - Math.exp(-dt * 6));
         if (d < 0.1 * L) mode = 'free';
       } else if (mode === 'home') {
-        const d = p.steer(home, 7, dt);
-        p.v = lerp(p.v, Math.min((p.kind === 'chameleon' ? 0.45 : 1.3) * L * pace, d * 5 + 0.2 * L), 1 - Math.exp(-dt * 6));
+        /* walk home and slip under the notch: turn harder and slow down close by, so it never circles */
+        homeT += dt;
+        const near = Math.hypot(home[0] - p.pts[0][0], home[1] - p.pts[0][1]) < 0.8 * L;
+        const d = p.steer(home, near ? 14 : 7, dt);
+        const facing = Math.cos(wrap(Math.atan2(home[1] - p.pts[0][1], home[0] - p.pts[0][0]) - p.heading));
+        const top = (p.kind === 'chameleon' ? 0.6 : 1.3) * L * pace;
+        p.v = lerp(p.v, Math.max(0.12 * L, Math.min(top, d * 4)) * Math.max(0.15, facing), 1 - Math.exp(-dt * 8));
         p.look = home;
         if (p.kind === 'chameleon') p.curl = Math.max(0, p.curl - dt);
-        if (d < 0.08 * L) { mode = 'gone'; const f = done; done = null; f && f(); }
+        if (d < Math.max(0.08 * L, homeR) || homeT > 8) { mode = 'gone'; const f = done; done = null; f && f(); }
       } else if (mode === 'free') {
         if (ptr) (p.kind === 'chameleon' ? stalk : chase).step(dt, ptr, st.still || 0, pace);
         else wander.step(dt, pace, null);

@@ -31,6 +31,8 @@ const I = {
   out: svg('<path d="M5 11l6-6M6 4.6h5.4V10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
   plus: svg('<path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>'),
   minus: svg('<path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>'),
+  house: svg('<path fill="currentColor" d="M8 1.6 1.2 7.4c-.5.4-.2 1.1.4 1.1H3v5.2c0 .5.4.9.9.9h2.6v-3.8h3v3.8h2.6c.5 0 .9-.4.9-.9V8.5h1.4c.6 0 .9-.7.4-1.1z"/>'),
+  tray: svg('<path fill="currentColor" d="M8 1.5a1 1 0 0 1 1 1v4.6l1.4-1.4a1 1 0 1 1 1.4 1.4L8 10.9 4.2 7.1a1 1 0 0 1 1.4-1.4L7 7.1V2.5a1 1 0 0 1 1-1zM1.8 9.5h2.6l1.3 2h4.6l1.3-2h2.6v3.6c0 .8-.6 1.4-1.4 1.4H3.2c-.8 0-1.4-.6-1.4-1.4z"/>'),
   up: svg('<path d="M8 13V3.5M4 7.2 8 3.2l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
   tomato: '<svg viewBox="0 0 12 12" aria-hidden="true"><ellipse cx="6" cy="6.9" rx="5.2" ry="4.8" fill="#ff453a"/><rect x="3" y="1" width="6" height="2.4" rx="1.2" fill="#30d158"/></svg>'
 };
@@ -94,11 +96,12 @@ root.innerHTML = `
         </div>
         <div class="nd-views">
           <div class="nd-main">
-            <div class="nd-room" title="Tap the room to let the pet out or call it home">
+            <div class="nd-room">
+              <span class="nd-lamp"></span><span class="nd-ceil"></span>
               <div class="nd-roompet"></div>
-              <div class="nd-away"><b>Out on your screen</b><span>Tap to call it home</span></div>
-              <button class="nd-door" type="button" aria-label="Let the pet out">${I.out}</button>
               <div class="nd-shelf"></div>
+              <div class="nd-caption" hidden><span class="ic"></span><span class="tx"></span></div>
+              <button class="nd-door" type="button"><span class="ic">${I.out}</span><span class="tx">Let Out</span></button>
             </div>
             <div class="nd-timer">
               <div class="nd-dial"><svg viewBox="0 0 122 122"><circle class="track" cx="61" cy="61" r="57.5" fill="none" stroke-width="7"/><circle class="ring" cx="61" cy="61" r="57.5" fill="none" stroke-width="7" stroke-linecap="round" pathLength="1000" stroke-dasharray="1000"/></svg><div class="txt"><b class="dtime">25:00</b><small class="dlabel">focus</small></div></div>
@@ -162,7 +165,7 @@ function layout() {
     const a = pts[lo], b = pts[hi]; return a[1] + (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0]);
   };
   /* pick the lens strength so the panel's corners dip a set amount below the rim */
-  const target = narrow ? 10 : 26;
+  const target = narrow ? 8 : 12;
   let k0 = 0.02, k1 = 0.32;
   for (let i = 0; i < 30; i++) { const k = (k0 + k1) / 2; if (yAt(rimOf(k), cx + pw / 2) - apex > target) k1 = k; else k0 = k; }
   const k = (k0 + k1) / 2, rim = rimOf(k);
@@ -244,13 +247,12 @@ function paintBezel() {
   const band = (a, b) => 'M' + curve(a).join('L') + 'L' + curve(b).reverse().join('L') + 'Z';
   bezel.setAttribute('viewBox', `0 0 ${W} ${H}`);
   bezel.innerHTML = `<defs>
-    <linearGradient id="nd-lid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#202126"/><stop offset="1" stop-color="#0b0b0d"/></linearGradient>
+    <linearGradient id="nd-lid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#17181b"/><stop offset=".7" stop-color="#0b0b0d"/><stop offset="1" stop-color="#000"/></linearGradient>
     <linearGradient id="nd-rim" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7d8089"/><stop offset=".3" stop-color="#d9dce1"/><stop offset=".5" stop-color="#f6f7f8"/><stop offset=".7" stop-color="#d9dce1"/><stop offset="1" stop-color="#7d8089"/></linearGradient></defs>
-    <path d="${band(-rimW - lid - 400, -rimW - lid)}" fill="#030304"/>
-    <path d="${band(-rimW - lid, -rimW + 0.5)}" fill="url(#nd-lid)"/>
-    <path d="M${curve(-rimW - lid).join('L')}" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="1"/>
-    <path d="${band(-rimW, 0.6)}" fill="url(#nd-rim)"/>
-    <path d="M${curve(1.4).join('L')}" fill="none" stroke="#000" stroke-width="1.8"/>`;
+    <path d="${band(-rimW - lid - 400, -rimW - lid)}" fill="var(--nd-out,#050506)"/>
+    <path d="${band(-rimW - lid, 0.6)}" fill="url(#nd-lid)"/>
+    <path d="M${curve(-rimW - lid).join('L')}" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="1"/>
+    <path d="${band(-rimW, 0.6)}" fill="#000"/>`;
 }
 
 /* ---------- the notch shape (NotchShape: outward top corners, round bottom), bent by the lens ---------- */
@@ -283,14 +285,13 @@ function shapePath(w, h, t, b) {
   quad([t, h - b], [t, h], [t + b, h]); seg([t + b, h], [w - t - b, h], 18);
   quad([w - t - b, h], [w - t, h], [w - t, h - b]); seg([w - t, h - b], [w - t, t], 1);
   quad([w - t, t], [w - t, 0], [w, 0]);
-  /* lines further down sit nearer the lens centre, so they bend less */
-  const span = G.cy - G.apex;
-  return 'path("M' + P.map(([x, y]) => x.toFixed(1) + ' ' + (y + 1 + G.drop(x - w / 2) * clamp(1 - y / span, 0, 1)).toFixed(1)).join('L') + `L${w.toFixed(1)} 0L0 0Z")`;
+  /* the app's flat NotchShape; its top hangs from the screen edge (the bezel hides the corners the lens bends away) */
+  return 'path("M' + P.map(([x, y]) => x.toFixed(1) + ' ' + (y + 1).toFixed(1)).join('L') + 'Z")';
 }
 function drawIsland(force) {
   const w = Math.max(1, sp.w.x), h = Math.max(1, sp.h.x), dm = G.drop(w / 2);
   island.style.width = w.toFixed(1) + 'px';
-  island.style.height = (h + dm + 2).toFixed(1) + 'px';
+  island.style.height = (h + 2).toFixed(1) + 'px';
   island.style.left = (G.cx - w / 2).toFixed(1) + 'px';
   island.style.top = (G.apex - 1) + 'px';
   shape.style.clipPath = shapePath(w, h, sp.t.x, sp.b.x);
@@ -365,7 +366,7 @@ const tiltTarget = { x: 0, y: 0, on: false }, tiltNow = { x: 0, y: 0 };
 const canTilt = !touchOnly && !reduce;
 function stepTilt(dt) {
   if (!canTilt) return false;
-  const k = phase === 'open' ? 0.15 : 1;            /* nearly still while you use the panel */
+  const k = phase === 'open' ? 0 : 1;               /* still while you use the panel, so it stays crisp and easy to click */
   const tx = tiltTarget.on ? tiltTarget.x * k : 0, ty = tiltTarget.on ? tiltTarget.y * k : 0;
   const a = 1 - Math.exp(-dt * 5);
   tiltNow.x += (tx - tiltNow.x) * a; tiltNow.y += (ty - tiltNow.y) * a;
@@ -388,19 +389,39 @@ function letOut() {
   if (petOut || !Pets || !Pets.supports(A.pet, 'desk')) return;
   petOut = true; going = false; room.classList.add('out'); awaySince = performance.now();
   deskPet = Pets.mount(desk, Object.assign({ kind: A.pet, place: 'desk', from: deskFrom(), follows: A.follows, visible: A.visible }, petState()));
+  trip = 'leaving'; clearTimeout(tripTimer); tripTimer = setTimeout(() => { if (trip === 'leaving') { trip = null; updateDoor(); } }, 1600);
   updateDoor(); wake();
 }
 function callHome() {
   if (!petOut || going) return;
-  going = true;
+  going = true; trip = 'home'; updateDoor();
   const d = deskFrom();
-  deskPet.recall({ x: d.x, y: G.apex + 4 }, () => { deskPet.destroy(); deskPet = null; petOut = false; going = false; room.classList.remove('out'); updateDoor(); });
+  /* home is the notch itself: done once the head is under it */
+  deskPet.recall({ x: d.x, y: G.apex + 4, r: Math.max(G.nh, G.nw * 0.3) }, () => { deskPet.destroy(); deskPet = null; petOut = false; going = false; trip = null; room.classList.remove('out'); updateDoor(); });
 }
-function updateDoor() { $('.nd-door').setAttribute('aria-label', petOut ? 'Call the pet home' : 'Let the pet out'); }
+const petName = () => A.pet === 'chameleon' ? 'Chameleon' : 'Gecko';
+let trip = null;   /* 'leaving' | 'home' while the pet walks out or back, like PetRoom.trip */
+function updateDoor() {
+  const out = petOut || trip === 'leaving', door = $('.nd-door');
+  door.querySelector('.ic').innerHTML = out ? I.house : I.out;
+  door.querySelector('.tx').textContent = out ? 'Call Home' : 'Let Out';
+  door.classList.toggle('busy', trip === 'home');
+  door.setAttribute('aria-label', out ? 'Call home' : 'Let out');
+  room.title = (out ? 'Click to call the ' : 'Click to let the ') + petName().toLowerCase() + (out ? ' home' : ' out');
+  /* one caption at a time: a drop beats a walk, a walk beats "out" */
+  const cap = $('.nd-caption'), drop = room.classList.contains('drop');
+  let c = null;
+  if (drop) c = [I.tray, petOut ? `Let go — I’ll pass it to the ${petName().toLowerCase()}` : `Let go: the ${petName().toLowerCase()} will take it`];
+  else if (trip === 'home') c = [I.house, `${petName()} is heading home`];
+  else if (trip === 'leaving') c = [I.out, `${petName()} is heading out`];
+  else if (petOut) c = [I.out, `${petName()} is out and about`];
+  cap.hidden = !c; cap.classList.toggle('drop', drop);
+  if (c) { cap.querySelector('.ic').innerHTML = c[0]; cap.querySelector('.tx').textContent = c[1]; }
+}
 room.addEventListener('click', e => { if (e.target.closest('.nd-file')) return; petOut ? callHome() : letOut(); });
 room.addEventListener('pointermove', e => { roomPtr = local(e, roomHost); });
 room.addEventListener('pointerleave', () => { roomPtr = null; });
-let roomPtr = null;
+let roomPtr = null, tripTimer = 0;
 
 /* ---------- panel rendering ---------- */
 const statusEl = $('.nd-status'), countEl = $('.nd-count'), dial = $('.nd-dial'), ring = $('.nd-dial .ring'), cring = $('.cring');
@@ -414,6 +435,7 @@ function renderTimer() {
   const tint = TINT[T.phase];
   root.style.setProperty('--tint', tint);
   statusEl.classList.toggle('idle', idle());
+  room.classList.toggle('quiet', running() && T.phase === 'focus');
   statusEl.querySelector('span').textContent = statusLine();
   countEl.querySelector('b').textContent = T.done;
   countEl.classList.toggle('has', T.done > 0);
@@ -439,7 +461,8 @@ function renderTimer() {
 }
 function renderShelf() {
   const n = shelf.length, show = shelf.slice(-4).reverse();
-  shelfEl.innerHTML = show.map(f => `<span class="nd-file" draggable="true" data-id="${f.id}" title="${f.name.replace(/"/g, '&quot;')}">${f.url ? `<img src="${f.url}" alt="">` : f.ext.slice(0, 4)}<button class="x" type="button" aria-label="Take ${f.name.replace(/"/g, '&quot;')} off the tray">×</button></span>`).join('') + (n > 4 ? `<span class="nd-more">+${n - 4}</span>` : '');
+  const esc = t => t.replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  shelfEl.innerHTML = show.map(f => `<span class="nd-file${f.url ? ' pic' : ''}" draggable="true" data-id="${f.id}" title="${esc(f.name)}">${f.url ? `<img src="${f.url}" alt="">` : `<i>${esc(f.ext.slice(0, 4))}</i>`}<button class="x" type="button" aria-label="Take ${esc(f.name)} off the tray">${I.x}</button></span>`).join('') + (n > 4 ? `<span class="nd-more">+${n - 4}</span>` : '');
 }
 shelfEl.addEventListener('click', e => {
   const x = e.target.closest('.x'); if (!x) return;
@@ -577,11 +600,11 @@ function chime(focusDone) {
 /* ---------- file tray: drop files from your own desktop onto the notch ---------- */
 let dragDepth = 0;
 const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-root.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; if (phase !== 'open') openNow(true); room.classList.add('drop'); });
+root.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; if (phase !== 'open') openNow(true); room.classList.add('drop'); updateDoor(); });
 root.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
-root.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; room.classList.remove('drop'); } });
+root.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; room.classList.remove('drop'); updateDoor(); } });
 root.addEventListener('drop', e => {
-  if (!hasFiles(e)) return; e.preventDefault(); dragDepth = 0; room.classList.remove('drop');
+  if (!hasFiles(e)) return; e.preventDefault(); dragDepth = 0; room.classList.remove('drop'); updateDoor();
   for (const f of e.dataTransfer.files) addFile(f.name, f.type || '', f);
   if (showsSettings) { showsSettings = false; panel.classList.remove('set'); $('.nd-gear').innerHTML = I.sliders; remeasure(); }
 });
