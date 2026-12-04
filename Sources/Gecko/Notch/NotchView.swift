@@ -186,7 +186,7 @@ final class NotchModel: ObservableObject {
     }
 
     /// How far the peeking notch reaches past the cutout on each side.
-    static let peekEar: CGFloat = 26
+    static let peekEar: CGFloat = 34
 
     /// The shape in AppKit screen coordinates, for hit testing.
     func shapeRect(_ p: NotchPhase) -> Rect {
@@ -270,7 +270,7 @@ private struct PeekEyes: View {
             eye
         }
         .scaleEffect(y: open ? 1 : 0.15)
-        .padding(.leading, 22)
+        .padding(.leading, 15)
         .padding(.top, 13)
         .onAppear {
             withAnimation(.easeOut(duration: 0.16).delay(0.08)) { open = true }

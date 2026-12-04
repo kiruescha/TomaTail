@@ -1,0 +1,203 @@
+{
+  "canvas": {
+    "width": 1254,
+    "height": 1254
+  },
+  "coords": "pixels, origin top-left, y down. pivot_norm = pivot / canvas size. Every PNG is full canvas, part at its original position.",
+  "draw_order_bottom_to_top": [
+    "tail_tip",
+    "tail_base",
+    "back_left_leg",
+    "back_right_leg",
+    "front_left_leg",
+    "front_right_leg",
+    "body_torso",
+    "head"
+  ],
+  "parts": {
+    "tail_tip": {
+      "file": "tail_tip.png",
+      "z": 0,
+      "parent": "tail_base",
+      "pivot": {
+        "x": 626,
+        "y": 990
+      },
+      "pivot_norm": {
+        "x": 0.4992,
+        "y": 0.78947
+      },
+      "bbox": {
+        "x": 588,
+        "y": 950,
+        "w": 108,
+        "h": 251
+      },
+      "tested_rotation_deg": [
+        -15,
+        15
+      ]
+    },
+    "tail_base": {
+      "file": "tail_base.png",
+      "z": 1,
+      "parent": "body_torso",
+      "pivot": {
+        "x": 626,
+        "y": 796
+      },
+      "pivot_norm": {
+        "x": 0.4992,
+        "y": 0.63477
+      },
+      "bbox": {
+        "x": 559,
+        "y": 726,
+        "w": 140,
+        "h": 271
+      },
+      "tested_rotation_deg": [
+        -15,
+        15
+      ]
+    },
+    "back_left_leg": {
+      "file": "back_left_leg.png",
+      "z": 2,
+      "parent": "body_torso",
+      "pivot": {
+        "x": 540,
+        "y": 697
+      },
+      "pivot_norm": {
+        "x": 0.43062,
+        "y": 0.55582
+      },
+      "bbox": {
+        "x": 348,
+        "y": 621,
+        "w": 257,
+        "h": 192
+      },
+      "tested_rotation_deg": [
+        -15,
+        15
+      ]
+    },
+    "back_right_leg": {
+      "file": "back_right_leg.png",
+      "z": 3,
+      "parent": "body_torso",
+      "pivot": {
+        "x": 712,
+        "y": 697
+      },
+      "pivot_norm": {
+        "x": 0.56778,
+        "y": 0.55582
+      },
+      "bbox": {
+        "x": 648,
+        "y": 618,
+        "w": 259,
+        "h": 195
+      },
+      "tested_rotation_deg": [
+        -15,
+        15
+      ]
+    },
+    "front_left_leg": {
+      "file": "front_left_leg.png",
+      "z": 4,
+      "parent": "body_torso",
+      "pivot": {
+        "x": 540,
+        "y": 422
+      },
+      "pivot_norm": {
+        "x": 0.43062,
+        "y": 0.33652
+      },
+      "bbox": {
+        "x": 341,
+        "y": 316,
+        "w": 260,
+        "h": 171
+      },
+      "tested_rotation_deg": [
+        -15,
+        15
+      ]
+    },
+    "front_right_leg": {
+      "file": "front_right_leg.png",
+      "z": 5,
+      "parent": "body_torso",
+      "pivot": {
+        "x": 712,
+        "y": 422
+      },
+      "pivot_norm": {
+        "x": 0.56778,
+        "y": 0.33652
+      },
+      "bbox": {
+        "x": 652,
+        "y": 316,
+        "w": 261,
+        "h": 171
+      },
+      "tested_rotation_deg": [
+        -15,
+        15
+      ]
+    },
+    "body_torso": {
+      "file": "body_torso.png",
+      "z": 6,
+      "parent": null,
+      "pivot": {
+        "x": 626,
+        "y": 560
+      },
+      "pivot_norm": {
+        "x": 0.4992,
+        "y": 0.44657
+      },
+      "bbox": {
+        "x": 486,
+        "y": 332,
+        "w": 281,
+        "h": 484
+      },
+      "tested_rotation_deg": [
+        -15,
+        15
+      ]
+    },
+    "head": {
+      "file": "head.png",
+      "z": 7,
+      "parent": "body_torso",
+      "pivot": {
+        "x": 626,
+        "y": 376
+      },
+      "pivot_norm": {
+        "x": 0.4992,
+        "y": 0.29984
+      },
+      "bbox": {
+        "x": 496,
+        "y": 101,
+        "w": 262,
+        "h": 286
+      },
+      "tested_rotation_deg": [
+        -15,
+        15
+      ]
+    }
+  }
+}

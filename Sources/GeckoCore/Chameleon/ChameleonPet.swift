@@ -39,6 +39,10 @@ public final class ChameleonPet: SimulatedPet {
     public let kind = PetKind.chameleon
     public let habitat = Habitat.freeRoam
     public var painter = ChameleonPainter()
+    /// The painted, mesh-deformed look (nil: the vector painter). New
+    /// chameleons start with `ChameleonPet.paintedRig`, set once by the app.
+    public var meshPainter: ChameleonMeshPainter?
+    nonisolated(unsafe) public static var paintedRig: ChameleonMeshRig?
     public var tuning = Tuning()
     public private(set) var look = ChameleonLook()
     private var pose: GeckoPose
@@ -78,6 +82,7 @@ public final class ChameleonPet: SimulatedPet {
 
     public init(simulation: GeckoSimulation, seed: UInt64 = 0xCAFE) {
         self.simulation = simulation
+        meshPainter = Self.paintedRig.map { ChameleonMeshPainter(rig: $0) }
         rng = SeededRandom(seed: seed ^ 0x5EED)
         simulation.gaitOverride = .crawl
         simulation.tongueInsteadOfLunge = true
@@ -117,8 +122,13 @@ public final class ChameleonPet: SimulatedPet {
     public var layers: [PetLayer] {
         guard simulation.homeTrip != .home else { return [] }
         let pose = pose, look = look, painter = painter
+        let drawLayer: DrawLayer = simulation.homeTrip.isInDoorway ? .menuBar : (windowsOn ? simulation.drawLayer : .top)
+        if let mesh = meshPainter {
+            return [PetLayer(id: "chameleon", kind: .moving, bounds: mesh.bounds(pose, look: look),
+                             drawLayer: drawLayer, version: frame, paint: { mesh.paint(pose, look: look, on: $0) })]
+        }
         return [PetLayer(id: "chameleon", kind: .moving, bounds: painter.bounds(pose, look: look),
-                         drawLayer: simulation.homeTrip.isInDoorway ? .menuBar : (windowsOn ? simulation.drawLayer : .top), version: frame,
+                         drawLayer: drawLayer, version: frame,
                          paint: { painter.paint(pose, look: look, on: $0) })]
     }
 
@@ -127,6 +137,13 @@ public final class ChameleonPet: SimulatedPet {
     /// The middle of the body: where the app samples the colour beneath.
     public var bodyCentre: Vec2 { pose.body.min { abs($0.t - 0.3) < abs($1.t - 0.3) }?.point ?? focus }
     public var activity: PetActivity {
+        let a = paintedActivity
+        // The painted look shows every step of a slow movement: no 30 fps
+        // middle gear for it (drawing it costs about as much as the vector one).
+        return meshPainter != nil && a == .gentle ? .active : a
+    }
+
+    private var paintedActivity: PetActivity {
         let a = simulation.activity
         if tongueTime != nil || fly != nil { return .active }
         if a == .calm && (wave != nil || stress > 0.02 || abs(look.tailCurl - curlTarget) > 0.02 || swayLeft > 0) {

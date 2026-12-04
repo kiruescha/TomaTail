@@ -22,6 +22,9 @@ import GeckoRender
 //   states/window-<scenario>.png – Phase 4 window scenarios: hide (and peek),
 //                        ride, covered (sneaks out), closed (drops)
 
+//   gecko-preview [output-dir] --gecko-mesh [seconds] – the painted gecko
+//   (sheet, close-ups, clip frames, paint time; see GeckoMeshPreview.swift)
+
 let args = CommandLine.arguments
 let out = URL(fileURLWithPath: args.count > 1 ? args[1] : "preview", isDirectory: true)
 if args.contains("--bench") {
@@ -30,6 +33,25 @@ if args.contains("--bench") {
 }
 if args.contains("--icon") {
     renderAppIcon(to: out)
+    exit(0)
+}
+if args.contains("--walk-trace") { traceWalk(); exit(0) }
+if args.contains("--tongue-debug") { debugTongue(); exit(0) }
+if args.contains("--colour-study") { renderColourStudy(to: out.appendingPathComponent("colour", isDirectory: true)); exit(0) }
+if args.contains("--walk-study") {
+    renderWalkStudy(to: out.appendingPathComponent("walk", isDirectory: true))
+    exit(0)
+}
+if args.contains("--gecko-mesh") {
+    let i = args.firstIndex(of: "--gecko-mesh")!
+    let secs = i + 1 < args.count ? Double(args[i + 1]) ?? 14 : 14
+    renderGeckoMeshPreviews(to: out.appendingPathComponent("gecko-mesh", isDirectory: true), seconds: secs)
+    exit(0)
+}
+if args.contains("--mesh") {
+    let i = args.firstIndex(of: "--mesh")!
+    let secs = i + 1 < args.count ? Double(args[i + 1]) ?? 14 : 14
+    renderMeshPreviews(to: out.appendingPathComponent("mesh", isDirectory: true), seconds: secs)
     exit(0)
 }
 if args.contains("--chameleon") {
