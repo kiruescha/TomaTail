@@ -2,7 +2,7 @@
    Geometry (lens, rim, notch shape) is computed in notch-demo.js; this file only styles.
    Colours and type follow the app's NotchStyle: system tints on black, SF Pro Rounded. */
 .nd{--focus:#ff9f0a;--break:#30d158;--long:#64d2ff;--tint:var(--focus);--sec:rgba(255,255,255,.55);--ter:rgba(255,255,255,.32);--fill:rgba(255,255,255,.1);
-  position:relative;margin:clamp(36px,5vw,60px) 0 0 calc(50% - 50vw);width:100vw;height:clamp(480px,50vw,860px);overflow:hidden;background:var(--nd-out,#050506);perspective:1400px;perspective-origin:50% 40%;
+  position:relative;clip-path:inset(0);margin:clamp(36px,5vw,60px) 0 0 calc(50% - 50vw);width:100vw;height:clamp(480px,50vw,860px);overflow:hidden;background:var(--nd-out,#050506);perspective:1400px;perspective-origin:50% 40%;
   font:500 12px/1.2 ui-rounded,"SF Pro Rounded",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#fff;text-align:left;
   -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation;isolation:isolate}
 .nd.narrow{height:var(--nd-h,560px)}

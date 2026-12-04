@@ -24,9 +24,7 @@
    COLOUR dark ground throughout (the MacBook's black bezel sets it), black panels, tomato orange accent, gecko green support
    TYPE Apple system font (no external fonts, nothing loaded from third parties)
    LAYOUT centred hero with a live notch demo beneath (notch-demo.js/.css: fisheye MacBook edge, the app's notch working in the browser); alternating video/text rows; pet cards; OSS band; CTA; footer */
-:root{color-scheme:dark;--bg:light-dark(#fbfaf6,#0c0c0d);--ink:light-dark(#141414,#f3f2ee);--mute:light-dark(#5d5b55,#a6a49d);--line:light-dark(#e6e3da,#26262a);--card:light-dark(#ffffff,#161618);--tint:light-dark(#f3f0e7,#141416);--tom:#ff8a0a;--tomd:light-dark(#d96a00,#ff9f2e);--leaf:light-dark(#4f8a2e,#9ccc74);--ref:light-dark(#2b59d6,#86a6ff);--refbg:light-dark(#e9efff,#18213b);--desk:light-dark(#ecebe5,#26282c)}
-:root[data-theme=light]{color-scheme:dark}
-:root[data-theme=dark]{color-scheme:dark}
+:root,:root[data-theme]{color-scheme:dark;--bg:#0c0c0d;--ink:#f3f2ee;--mute:#a6a49d;--line:#26262a;--card:#161618;--tint:#141416;--tom:#ff8a0a;--tomd:#ff9f2e;--leaf:#9ccc74;--ref:#86a6ff;--refbg:#18213b;--desk:#26282c}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
 a{color:inherit}
