@@ -410,7 +410,7 @@
       }
     },
     "Drawn" : {
-      "comment" : "Menu item: the chameleon drawn in code, not a painted character",
+      "comment" : "Menu item: the pet drawn in code, not a painted character",
       "localizations" : {
         "de" : {
           "stringUnit" : {

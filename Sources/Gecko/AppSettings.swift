@@ -24,6 +24,14 @@ struct AppSettings: Equatable {
     var pet: PetKind = .gecko
     /// Which painted character the chameleon is (Art/PaintedPets/<id>), or "drawn".
     var paintedLook = "chameleon"
+    /// Which painted character the gecko is (Art/PaintedPets/<id>), or "drawn".
+    var geckoLook = "gecko"
+
+    /// The look setting of a pet that can wear a painting.
+    func look(for kind: PetKind) -> String { kind == .gecko ? geckoLook : paintedLook }
+    mutating func setLook(_ look: String, for kind: PetKind) {
+        if kind == .gecko { geckoLook = look } else { paintedLook = look }
+    }
 
     private static let defaults = UserDefaults.standard
 
@@ -39,6 +47,7 @@ struct AppSettings: Equatable {
             s.pet = PetKind.available.contains(v) ? v : .chameleon
         }
         if let v = defaults.string(forKey: "paintedLook") { s.paintedLook = v }
+        if let v = defaults.string(forKey: "geckoLook") { s.geckoLook = v }
         return s
     }
 
@@ -50,5 +59,6 @@ struct AppSettings: Equatable {
         Self.defaults.set(interactsWithWindows, forKey: "windowAware")
         Self.defaults.set(pet.rawValue, forKey: "pet")
         Self.defaults.set(paintedLook, forKey: "paintedLook")
+        Self.defaults.set(geckoLook, forKey: "geckoLook")
     }
 }

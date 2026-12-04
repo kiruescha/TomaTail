@@ -18,7 +18,8 @@ Writes:
 Needs numpy, pillow, scipy.
 
 CUT (cut.json), everything in painting pixels, origin top-left, y down:
-    name            shown in the app's menu
+    name            shown in the app's menu (looked up in the String Catalog)
+    pet             which pet wears it: "chameleon" (default) or "gecko"
     axis_x          the body's centre line (x)
     neck_y          where the head turns on the body
     head_line       optional [[x, y], ...] left to right: the head's lower edge;
@@ -369,7 +370,8 @@ meta = {
     "drawOrder": ["back_left_leg", "back_right_leg", "front_left_leg", "front_right_leg", "body", "head"],
 }
 json.dump(meta, open(os.path.join(OUT, "mesh.json"), "w"), indent=1)
-json.dump({"name": cut.get("name", os.path.basename(PET))}, open(os.path.join(OUT, "pet.json"), "w"), ensure_ascii=False)
+json.dump({"name": cut.get("name", os.path.basename(PET)), "pet": cut.get("pet", "chameleon")},
+          open(os.path.join(OUT, "pet.json"), "w"), ensure_ascii=False)
 
 # ---------------------------------------------------------------- check.png
 base = Image.new("RGBA", (W, H), (255, 255, 255, 255))

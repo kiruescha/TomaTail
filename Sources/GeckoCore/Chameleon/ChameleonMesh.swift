@@ -77,8 +77,9 @@ public struct ChameleonMeshRig {
     }
 }
 
-/// Draws the chameleon from the painted rig, deformed by the same pose the
-/// vector painter uses (spine, tail curl, rocking, legs, head turn).
+/// Draws a painted pet from its rig, deformed by the same pose the chameleon's
+/// vector painter uses (spine, tail curl, rocking, legs, head turn). The gecko
+/// uses it too, with a plain `ChameleonLook()` (no curl, rocking or tongue).
 public struct ChameleonMeshPainter {
     public var rig: ChameleonMeshRig
     /// Source rows between mesh cross-sections (each has two cells across).
@@ -86,6 +87,9 @@ public struct ChameleonMeshPainter {
     public var shadowOpacity = 0.2
     public var tongue = RGBA(0.90, 0.50, 0.56)
     public var tongueTip = RGBA(0.80, 0.38, 0.46)
+    /// Follows the look's colour change (the chameleon); off, the painting
+    /// keeps its own colours (the gecko).
+    public var changesColour = true
 
     public init(rig: ChameleonMeshRig) { self.rig = rig }
 
@@ -149,7 +153,7 @@ public struct ChameleonMeshPainter {
         func blend(_ t: Double) -> Double { 1 - GMath.smoothstep(front - 0.045, front + 0.045, t) }
         func coloured(_ m: TexturedMesh, t: [Double]) -> TexturedMesh {
             var m = m
-            if recolour.old != .identity || recolour.new != .identity {
+            if changesColour, recolour.old != .identity || recolour.new != .identity {
                 m.recolour = recolour
                 m.blend = t.map(blend)
             }
