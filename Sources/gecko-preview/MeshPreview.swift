@@ -202,3 +202,35 @@ func debugTongue() {
     }) { ImageExport.writePNG(img, to: URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("tongue-debug.png")) }
     print("fly", pet.look.fly as Any, "tip", pet.look.tongueTip as Any, "bounds", pet.layers[0].bounds.center)
 }
+
+/// `--colour-study`: the painted chameleon resting on a desk that changes
+/// colour; it follows with a wave from head to tail (colour/frames/, 30 fps).
+func renderColourStudy(to dir: URL) {
+    guard let rig = loadPaintedRig() else { print("no rig"); exit(1) }
+    ChameleonPet.paintedRig = rig
+    let frames = dir.appendingPathComponent("frames", isDirectory: true)
+    try? FileManager.default.removeItem(at: frames)
+    try? FileManager.default.createDirectory(at: frames, withIntermediateDirectories: true)
+    let stage = Rect(x: 0, y: 0, width: 800, height: 600)
+    let sim = GeckoSimulation(settings: .init(length: 150), world: World(areas: [stage]), start: stage.center, heading: 0.4, seed: 4)
+    let pet = ChameleonPet(simulation: sim, seed: 4)
+    sim.force(.idle)
+    for _ in 0..<240 { pet.update(dt: 1.0 / 60, context: PetContext()) }
+    let desks: [RGBA?] = [nil, RGBA(0.55, 0.38, 0.24), RGBA(0.25, 0.42, 0.78), RGBA(0.86, 0.52, 0.62), RGBA(0.92, 0.92, 0.9), RGBA(0.16, 0.17, 0.2)]
+    var start = sim.locomotion.position
+    var bg = RGBA(0.93, 0.93, 0.91)
+    for f in 0..<(desks.count * 75) {
+        if f % 75 == 10, let d = desks[f / 75] { pet.adapt(to: d); bg = d } else if f % 75 == 10 { pet.adapt(to: nil); bg = RGBA(0.93, 0.93, 0.91) }
+        for _ in 0..<2 {
+            sim.force(.idle)
+            pet.update(dt: 1.0 / 60, context: PetContext())
+        }
+        if f == 0 { start = pet.layers[0].bounds.center }
+        let l = pet.layers[0]
+        let view = Rect(x: start.x - 140, y: start.y - 110, width: 280, height: 220)
+        if let img = ImageExport.render(area: view, scale: 3, background: bg, draw: { l.paint($0) }) {
+            ImageExport.writePNG(img, to: frames.appendingPathComponent(String(format: "%04d.png", f)))
+        }
+    }
+    print("wrote \(frames.path)")
+}

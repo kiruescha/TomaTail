@@ -34,6 +34,7 @@ if args.contains("--icon") {
 }
 if args.contains("--walk-trace") { traceWalk(); exit(0) }
 if args.contains("--tongue-debug") { debugTongue(); exit(0) }
+if args.contains("--colour-study") { renderColourStudy(to: out.appendingPathComponent("colour", isDirectory: true)); exit(0) }
 if args.contains("--walk-study") {
     renderWalkStudy(to: out.appendingPathComponent("walk", isDirectory: true))
     exit(0)

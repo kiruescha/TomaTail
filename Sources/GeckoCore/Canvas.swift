@@ -164,11 +164,50 @@ public struct TexturedMesh {
     public var positions: [Vec2]
     public var uvs: [Vec2]
     public var triangles: [Int]
+    /// Optional recolouring: each pixel's colour goes through `recolour`
+    /// blended from `.old` to `.new` by the per-vertex `blend` (0 … 1).
+    public var recolour: (old: ColourMatrix, new: ColourMatrix)?
+    public var blend: [Double]?
     public init(image: PetImage, positions: [Vec2], uvs: [Vec2], triangles: [Int]) {
         self.image = image
         self.positions = positions
         self.uvs = uvs
         self.triangles = triangles
+    }
+}
+
+/// A linear colour transform on (premultiplied) sRGB, row-major 3×3.
+public struct ColourMatrix: Equatable, Sendable {
+    public var m: [Double]
+    public init(_ m: [Double]) { self.m = m }
+    public static let identity = ColourMatrix([1, 0, 0, 0, 1, 0, 0, 0, 1])
+
+    public static func * (a: ColourMatrix, b: ColourMatrix) -> ColourMatrix {
+        var r = [Double](repeating: 0, count: 9)
+        for i in 0..<3 { for j in 0..<3 { for k in 0..<3 { r[i * 3 + j] += a.m[i * 3 + k] * b.m[k * 3 + j] } } }
+        return ColourMatrix(r)
+    }
+
+    public func apply(_ c: RGBA) -> RGBA {
+        RGBA(m[0] * c.r + m[1] * c.g + m[2] * c.b, m[3] * c.r + m[4] * c.g + m[5] * c.b, m[6] * c.r + m[7] * c.g + m[8] * c.b, c.a)
+    }
+
+    // Luma + two chroma axes (YIQ): hue is an angle in the IQ plane.
+    private static let toYIQ = ColourMatrix([0.299, 0.587, 0.114, 0.596, -0.274, -0.322, 0.211, -0.523, 0.312])
+    private static let fromYIQ = ColourMatrix([1, 0.9563, 0.6210, 1, -0.2721, -0.6474, 1, -1.1070, 1.7046])
+
+    /// Turns every colour the way `from` has to turn to become `to`: hue
+    /// rotated, saturation and brightness scaled. A painting keeps its shading
+    /// and pattern but takes on the new colour.
+    public static func shifting(from: RGBA, to: RGBA) -> ColourMatrix {
+        let a = toYIQ.apply(from), b = toYIQ.apply(to)
+        let ca = (a.g * a.g + a.b * a.b).squareRoot(), cb = (b.g * b.g + b.b * b.b).squareRoot()
+        let turn = ca > 1e-4 && cb > 1e-4 ? atan2(b.b, b.g) - atan2(a.b, a.g) : 0
+        let sat = ca > 1e-4 ? min(max(cb / ca, 0), 2.2) : 1
+        let luma = a.r > 1e-3 ? min(max(b.r / a.r, 0.35), 1.8) : 1
+        let c = cos(turn) * sat, s = sin(turn) * sat
+        let mid = ColourMatrix([luma, 0, 0, 0, c, -s, 0, s, c])
+        return fromYIQ * mid * toYIQ
     }
 }
 

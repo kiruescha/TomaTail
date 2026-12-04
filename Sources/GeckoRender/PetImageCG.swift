@@ -146,10 +146,16 @@ extension CGCanvas {
             level.pixels.withUnsafeBufferPointer { tex in
                 for i in stride(from: 0, to: t.count - 2, by: 3) {
                     let ia = t[i], ib = t[i + 1], ic = t[i + 2]
+                    var colour: MeshRaster.Recolour?
+                    if let rc = mesh.recolour {
+                        let bl = mesh.blend
+                        colour = MeshRaster.Recolour(old: rc.old.m, new: rc.new.m,
+                                                     blend: (bl?[ia] ?? 1, bl?[ib] ?? 1, bl?[ic] ?? 1))
+                    }
                     target.triangle((pts[ia], pts[ib], pts[ic]),
                                     uv: ((mesh.uvs[ia].x * f, mesh.uvs[ia].y * f), (mesh.uvs[ib].x * f, mesh.uvs[ib].y * f),
                                          (mesh.uvs[ic].x * f, mesh.uvs[ic].y * f)),
-                                    texture: tex, tw: level.width, th: level.height)
+                                    texture: tex, tw: level.width, th: level.height, recolour: colour)
                 }
             }
             pts.removeAll()
@@ -201,14 +207,27 @@ struct MeshRaster {
 
     /// Fills one triangle (pixel coordinates, rows top first) with the texture
     /// mapped by `uv` (texel coordinates of the level), drawn over what is there.
+    /// Colours through a 3×3 matrix blended from `old` to `new` by a weight
+    /// interpolated over the triangle (a colour wave across the mesh).
+    struct Recolour {
+        var old: [Double]
+        var new: [Double]
+        var blend: (Double, Double, Double)
+    }
+
     mutating func triangle(_ p: ((Double, Double), (Double, Double), (Double, Double)),
                            uv: ((Double, Double), (Double, Double), (Double, Double)),
-                           texture tex: UnsafeBufferPointer<UInt8>, tw: Int, th: Int) {
+                           texture tex: UnsafeBufferPointer<UInt8>, tw: Int, th: Int, recolour: Recolour? = nil) {
         var (a, b, c) = p
         var (ua, ub, uc) = uv
+        var bl = recolour?.blend ?? (0, 0, 0)
         var area = (b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1)
         if abs(area) < 1e-9 { return }
-        if area < 0 { swap(&b, &c); swap(&ub, &uc); area = -area }
+        if area < 0 { swap(&b, &c); swap(&ub, &uc); swap(&bl.1, &bl.2); area = -area }
+        // One matrix for the whole triangle unless the wave passes through it.
+        let uniform = abs(bl.0 - bl.1) < 1e-3 && abs(bl.0 - bl.2) < 1e-3
+        var mat = [Double](repeating: 0, count: 9)
+        if let r = recolour { for i in 0..<9 { mat[i] = r.old[i] + (r.new[i] - r.old[i]) * bl.0 } }
         let x0 = max(0, Int(floor(min(a.0, b.0, c.0)))), x1 = min(width - 1, Int(ceil(max(a.0, b.0, c.0))))
         let y0 = max(0, Int(floor(min(a.1, b.1, c.1)))), y1 = min(height - 1, Int(ceil(max(a.1, b.1, c.1))))
         guard x0 <= x1, y0 <= y1 else { return }
@@ -245,11 +264,24 @@ struct MeshRaster {
                         let sa = Double(tex[c00 + 3]) * w00 + Double(tex[c10 + 3]) * w10 + Double(tex[c01 + 3]) * w01 + Double(tex[c11 + 3]) * w11
                         if sa > 0.5 {
                             let keep = 1 - sa / 255
-                            for ch in 0..<3 {
-                                let s = Double(tex[c00 + ch]) * w00 + Double(tex[c10 + ch]) * w10
-                                    + Double(tex[c01 + ch]) * w01 + Double(tex[c11 + ch]) * w11
-                                dst[o + ch] = UInt8(min(255, s + Double(dst[o + ch]) * keep + 0.5))
+                            var sc = (0.0, 0.0, 0.0)
+                            sc.0 = Double(tex[c00]) * w00 + Double(tex[c10]) * w10 + Double(tex[c01]) * w01 + Double(tex[c11]) * w11
+                            sc.1 = Double(tex[c00 + 1]) * w00 + Double(tex[c10 + 1]) * w10 + Double(tex[c01 + 1]) * w01 + Double(tex[c11 + 1]) * w11
+                            sc.2 = Double(tex[c00 + 2]) * w00 + Double(tex[c10 + 2]) * w10 + Double(tex[c01 + 2]) * w01 + Double(tex[c11 + 2]) * w11
+                            if let r = recolour {
+                                if !uniform {
+                                    let t = bl.0 * l0 + bl.1 * l1 + bl.2 * l2
+                                    for i in 0..<9 { mat[i] = r.old[i] + (r.new[i] - r.old[i]) * t }
+                                }
+                                // premultiplied stays within [0, alpha]
+                                let r0 = min(max(mat[0] * sc.0 + mat[1] * sc.1 + mat[2] * sc.2, 0), sa)
+                                let r1 = min(max(mat[3] * sc.0 + mat[4] * sc.1 + mat[5] * sc.2, 0), sa)
+                                let r2 = min(max(mat[6] * sc.0 + mat[7] * sc.1 + mat[8] * sc.2, 0), sa)
+                                sc = (r0, r1, r2)
                             }
+                            dst[o] = UInt8(min(255, sc.0 + Double(dst[o]) * keep + 0.5))
+                            dst[o + 1] = UInt8(min(255, sc.1 + Double(dst[o + 1]) * keep + 0.5))
+                            dst[o + 2] = UInt8(min(255, sc.2 + Double(dst[o + 2]) * keep + 0.5))
                             dst[o + 3] = UInt8(min(255, sa + Double(dst[o + 3]) * keep + 0.5))
                         }
                     }

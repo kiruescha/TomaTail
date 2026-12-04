@@ -140,6 +140,22 @@ public struct ChameleonMeshPainter {
         let k = L / rowsPerL
         var out = Layout(k: k)
 
+        // Colour: the painting turns from the colours it had to the ones it
+        // wants, head first, in a soft band that runs down to the tail tip.
+        let base = ChameleonPalette.base.body
+        let recolour = (old: ColourMatrix.shifting(from: base, to: look.previous.body),
+                        new: ColourMatrix.shifting(from: base, to: look.palette.body))
+        let front = look.waveFront
+        func blend(_ t: Double) -> Double { 1 - GMath.smoothstep(front - 0.045, front + 0.045, t) }
+        func coloured(_ m: TexturedMesh, t: [Double]) -> TexturedMesh {
+            var m = m
+            if recolour.old != .identity || recolour.new != .identity {
+                m.recolour = recolour
+                m.blend = t.map(blend)
+            }
+            return m
+        }
+
         func world(row: Double, offset: Double) -> (point: Vec2, left: Vec2, fwd: Vec2) {
             let (p, left) = frame.at(t(ofRow: row))
             return (p - left * (offset * k), left, left.rotated(by: -.pi / 2))
@@ -182,8 +198,10 @@ public struct ChameleonMeshPainter {
                 let b = j1Posed + (x - j1).rotated(by: d2) * st
                 return Vec2.lerp(a, b, w)
             }
-            out.meshes.append(TexturedMesh(image: img, positions: positions,
-                                           uvs: mesh.vertices.map { Vec2($0[0], $0[1]) }, triangles: mesh.triangles))
+            let legT = t(ofRow: s.anchor.row)
+            out.meshes.append(coloured(TexturedMesh(image: img, positions: positions,
+                                                    uvs: mesh.vertices.map { Vec2($0[0], $0[1]) }, triangles: mesh.triangles),
+                                       t: mesh.lowerWeights.map { legT + 0.03 * $0 }))
         }
 
         // Body + tail strip.
@@ -192,9 +210,11 @@ public struct ChameleonMeshPainter {
         let last = Double(rig.strip.rows - 1)
         var rows = Array(stride(from: 0.0, to: last, by: rowStep))
         rows.append(last)
-        var positions: [Vec2] = [], uvs: [Vec2] = [], tris: [Int] = []
+        var positions: [Vec2] = [], uvs: [Vec2] = [], tris: [Int] = [], ts: [Double] = []
         for (i, row) in rows.enumerated() {
-            let (p, left) = frame.at(t(ofRow: row))
+            let tr = t(ofRow: row)
+            let (p, left) = frame.at(tr)
+            ts += [tr, tr, tr, tr, tr]
             let w = min(hw, rig.width(atRow: row) + margin)
             for u in [-w, -w / 2, 0, w / 2, w] {
                 positions.append(p - left * (u * k))
@@ -205,7 +225,7 @@ public struct ChameleonMeshPainter {
                 for j in 0..<4 { tris += [a + j, a + j + 1, b + j + 1, a + j, b + j + 1, b + j] }
             }
         }
-        out.meshes.append(TexturedMesh(image: rig.body, positions: positions, uvs: uvs, triangles: tris))
+        out.meshes.append(coloured(TexturedMesh(image: rig.body, positions: positions, uvs: uvs, triangles: tris), t: ts))
 
         // Head: rigid, at the neck, facing where the head faces.
         if let s = rig.sprites["head"], let img = rig.images["head"] {
@@ -214,9 +234,20 @@ public struct ChameleonMeshPainter {
             let turn = GMath.clamp(neck.fwd.signedAngle(to: pose.heading.normalized(or: neck.fwd)), -0.6, 0.6)
             let f = neck.fwd.rotated(by: turn), left = f.perpendicular
             let m = Affine2(x: -left * k, y: -f * k, sending: Vec2(s.pivot[0], s.pivot[1]), to: neck.point)
+            // In horizontal bands, so the colour wave crosses it smoothly; its
+            // rows continue the strip's (the snout end is ahead of t = 0).
             let w = Double(img.width), h = Double(img.height)
-            let corners = [Vec2(0, 0), Vec2(w, 0), Vec2(w, h), Vec2(0, h)]
-            out.meshes.append(TexturedMesh(image: img, positions: corners.map(m.apply), uvs: corners, triangles: [0, 1, 2, 0, 2, 3]))
+            let bands = max(1, Int((h / 16).rounded(.up)))
+            var hp: [Vec2] = [], huv: [Vec2] = [], ht: [Double] = [], htri: [Int] = []
+            for i in 0...bands {
+                let y = h * Double(i) / Double(bands)
+                for x in [0, w] {
+                    huv.append(Vec2(x, y)); hp.append(m.apply(Vec2(x, y)))
+                    ht.append(t(ofRow: s.anchor.row + (y - s.pivot[1])))
+                }
+                if i > 0 { let a = (i - 1) * 2; htri += [a, a + 1, a + 3, a, a + 3, a + 2] }
+            }
+            out.meshes.append(coloured(TexturedMesh(image: img, positions: hp, uvs: huv, triangles: htri), t: ht))
             if let sn = s.snout { out.snout = m.apply(Vec2(sn[0], sn[1])) }
         }
         return out
