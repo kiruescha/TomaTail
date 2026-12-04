@@ -57,7 +57,9 @@ How it is built, the test and preview tools, and the release steps are in [docs/
 
 ## License
 
-Tomatail is free and open source under the [MIT License](LICENSE): you can use, change and share it, as long as you keep the copyright notice. It comes with no warranty.
+Tomatail's code is free and open source under the [GNU General Public License v3.0 or later](LICENSE): you can use, change and share it, and anything you share that is built on it must be under the same license, with its source. It comes with no warranty.
+
+The artwork (the app icon, the pets' pictures, screenshots and videos) and the name and logo "Tomatail" are not covered by the GPL: all rights reserved, see [ASSETS-LICENSE.md](ASSETS-LICENSE.md). If you fork Tomatail, please use a different name and icon.
 
 The notch shape is adapted from [DynamicNotchKit](https://github.com/MrKai77/DynamicNotchKit) (MIT); see [ThirdPartyNotices.md](ThirdPartyNotices.md).
 
