@@ -133,6 +133,9 @@ public protocol GeckoCanvas {
     /// origin top-left, y down → world), optionally clipped to a polygon
     /// (one triangle of a deforming mesh).
     func draw(_ image: PetImage, transform: Affine2, clip: [Vec2]?)
+    /// Draws textured triangle meshes back to front as one picture, with a
+    /// flat drop shadow under the whole of it.
+    func drawMeshes(_ meshes: [TexturedMesh], shadow: (offset: Vec2, color: RGBA)?)
 }
 
 /// Fallbacks for canvases without the richer operations (they draw flat).
@@ -142,6 +145,31 @@ public extension GeckoCanvas {
     func shadowed(offset: Vec2, blur: Double, color: RGBA, _ content: () -> Void) { content() }
     func fill(_ path: GPath, center: Vec2, radius: Double, inner: RGBA, outer: RGBA) { fill(path, color: outer) }
     func draw(_ image: PetImage, transform: Affine2, clip: [Vec2]?) {}
+    func drawMeshes(_ meshes: [TexturedMesh], shadow: (offset: Vec2, color: RGBA)?) {
+        for m in meshes {
+            for i in stride(from: 0, to: m.triangles.count - 2, by: 3) {
+                let a = m.triangles[i], b = m.triangles[i + 1], c = m.triangles[i + 2]
+                guard let t = Affine2.mapping((m.uvs[a], m.uvs[b], m.uvs[c]), to: (m.positions[a], m.positions[b], m.positions[c]))
+                else { continue }
+                draw(m.image, transform: t, clip: [m.positions[a], m.positions[b], m.positions[c]])
+            }
+        }
+    }
+}
+
+/// A bitmap stretched over triangles: `positions` in the world, `uvs` in
+/// the image's pixels (origin top-left), `triangles` as index triples.
+public struct TexturedMesh {
+    public var image: PetImage
+    public var positions: [Vec2]
+    public var uvs: [Vec2]
+    public var triangles: [Int]
+    public init(image: PetImage, positions: [Vec2], uvs: [Vec2], triangles: [Int]) {
+        self.image = image
+        self.positions = positions
+        self.uvs = uvs
+        self.triangles = triangles
+    }
 }
 
 /// A bitmap the canvas backend can draw (painted art). GeckoCore only knows

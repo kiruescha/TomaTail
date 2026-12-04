@@ -7,7 +7,9 @@ import Foundation
 ///   along the spine (neck at the top, tail tip at the bottom), column =
 ///   sideways offset. It is bent along the simulated spine every frame, so the
 ///   stripes and the dorsal ridge curve with the body and the tail rolls up.
-/// - `head` and four legs: rigid sprites hung on the strip.
+/// - `head`: a rigid sprite at the neck.
+/// - four legs: small meshes with two bones each (upper arm/thigh and
+///   forearm/shin), so they bend at the elbow and knee like the simulated legs.
 public struct ChameleonMeshRig {
     public struct Strip: Decodable {
         public var rows: Int
@@ -26,6 +28,16 @@ public struct ChameleonMeshRig {
         /// Legs: the middle of the foot. Head: the tip of the snout.
         public var foot: [Double]?
         public var snout: [Double]?
+        /// Legs: shoulder/hip → elbow/knee → hand/foot, in the sprite's pixels.
+        public var bones: [[Double]]?
+        /// Legs: a grid over the painted pixels, each vertex weighted toward
+        /// the lower bone (0 upper … 1 lower) so the elbow bends smoothly.
+        public var mesh: LegMesh?
+        public struct LegMesh: Decodable {
+            public var vertices: [[Double]]
+            public var lowerWeights: [Double]
+            public var triangles: [Int]
+        }
         public struct Anchor: Decodable { public var row: Double; public var offset: Double }
     }
 
@@ -104,11 +116,8 @@ public struct ChameleonMeshPainter {
     /// Everything about one frame's drawing.
     struct Layout {
         var k: Double  // world units per source pixel
-        var vertices: [[Vec2]] = []  // [row][column] world
-        var uvs: [[Vec2]] = []
-        var head: Affine2?
+        var meshes: [TexturedMesh] = []  // back to front
         var snout: Vec2 = .zero
-        var legs: [(String, Affine2)] = []
     }
 
     // Row ↔ t: the trunk keeps the painting's proportions (shoulder and hip
@@ -122,6 +131,16 @@ public struct ChameleonMeshPainter {
         return t0 + (row - tailBase) / (tip - tailBase) * (1 - t0)
     }
 
+    /// The simulated leg's bone angles at rest, relative to the body's
+    /// forward direction (see `GeckoSimulation.idealFeet` and its leg IK).
+    static func simRestAngles(_ id: LegID) -> (upper: Double, lower: Double) {
+        let fwd = Vec2(1, 0)
+        let foot = fwd.rotated(by: (id.isFront ? 0.95 : 2.25) * id.side) * BodyPlan.limbReach
+        let hint = fwd * (id.isFront ? -1 : 1) + fwd.perpendicular * (id.side * 0.8)
+        let knee = LimbIK.joint(root: .zero, end: foot, upper: BodyPlan.upperLimb, lower: BodyPlan.lowerLimb, bendHint: hint)
+        return (knee.angle, (foot - knee).angle)
+    }
+
     func layout(_ pose: GeckoPose, look: ChameleonLook) -> Layout? {
         let shape = ChameleonPainter.Shape(pose: pose, look: look)
         guard shape.samples.count > 3 else { return nil }
@@ -130,63 +149,74 @@ public struct ChameleonMeshPainter {
         let rowsPerL = (rig.landmark("hip") - rig.landmark("shoulder")) / (BodyPlan.hipT - BodyPlan.shoulderT)
         let k = L / rowsPerL
         var out = Layout(k: k)
-        let hw = rig.strip.halfWidth
-        let margin = 10.0
-
-        // Strip cross-sections.
-        let last = Double(rig.strip.rows - 1)
-        var rows = Array(stride(from: 0.0, to: last, by: rowStep))
-        rows.append(last)
-        for row in rows {
-            let (p, left) = frame.at(t(ofRow: row))
-            let w = min(hw, rig.width(atRow: row) + margin)
-            let cols = [-w, 0, w]
-            out.vertices.append(cols.map { u in p - left * (u * k) })
-            out.uvs.append(cols.map { u in Vec2(hw + u, row) })
-        }
 
         func world(row: Double, offset: Double) -> (point: Vec2, left: Vec2, fwd: Vec2) {
             let (p, left) = frame.at(t(ofRow: row))
             return (p - left * (offset * k), left, left.rotated(by: -.pi / 2))
         }
 
+        // Legs: two bones each, turned the way the simulated leg's bones turn
+        // away from their rest pose. Back legs first (they go under).
+        let names: [LegID: String] = [.frontLeft: "front_left_leg", .frontRight: "front_right_leg",
+                                      .backLeft: "back_left_leg", .backRight: "back_right_leg"]
+        for leg in shape.legs.sorted(by: { ($0.id.isFront ? 1 : 0) < ($1.id.isFront ? 1 : 0) }) {
+            guard let name = names[leg.id], let s = rig.sprites[name], let img = rig.images[name],
+                  let bones = s.bones, bones.count == 3, let mesh = s.mesh else { continue }
+            let at = world(row: s.anchor.row, offset: s.anchor.offset)
+            let base = Affine2(x: -at.left * k, y: -at.fwd * k, sending: Vec2(s.pivot[0], s.pivot[1]), to: at.point)
+            let j0 = base.apply(Vec2(bones[0][0], bones[0][1]))
+            let j1 = base.apply(Vec2(bones[1][0], bones[1][1]))
+            let rest = Self.simRestAngles(leg.id)
+            let upper = at.fwd.signedAngle(to: leg.knee - leg.attach)
+            let lower = at.fwd.signedAngle(to: leg.foot - leg.knee)
+            let d1 = GMath.clamp(GMath.wrapAngle(upper - rest.upper), -1.3, 1.3)
+            let d2 = GMath.clamp(GMath.wrapAngle(lower - rest.lower), -1.5, 1.5)
+            let reach = (leg.foot - leg.attach).length / (BodyPlan.limbReach * L)
+            let st = GMath.clamp(reach, 0.88, 1.12) * (1 + 0.08 * leg.lift)
+            let j1Posed = j0 + (j1 - j0).rotated(by: d1) * st
+            let positions = zip(mesh.vertices, mesh.lowerWeights).map { v, w -> Vec2 in
+                let x = base.apply(Vec2(v[0], v[1]))
+                let a = j0 + (x - j0).rotated(by: d1) * st
+                let b = j1Posed + (x - j1).rotated(by: d2) * st
+                return Vec2.lerp(a, b, w)
+            }
+            out.meshes.append(TexturedMesh(image: img, positions: positions,
+                                           uvs: mesh.vertices.map { Vec2($0[0], $0[1]) }, triangles: mesh.triangles))
+        }
+
+        // Body + tail strip.
+        let hw = rig.strip.halfWidth
+        let margin = 10.0
+        let last = Double(rig.strip.rows - 1)
+        var rows = Array(stride(from: 0.0, to: last, by: rowStep))
+        rows.append(last)
+        var positions: [Vec2] = [], uvs: [Vec2] = [], tris: [Int] = []
+        for (i, row) in rows.enumerated() {
+            let (p, left) = frame.at(t(ofRow: row))
+            let w = min(hw, rig.width(atRow: row) + margin)
+            for u in [-w, -w / 2, 0, w / 2, w] {
+                positions.append(p - left * (u * k))
+                uvs.append(Vec2(hw + u, row))
+            }
+            if i > 0 {
+                let a = (i - 1) * 5, b = i * 5
+                for j in 0..<4 { tris += [a + j, a + j + 1, b + j + 1, a + j, b + j + 1, b + j] }
+            }
+        }
+        out.meshes.append(TexturedMesh(image: rig.body, positions: positions, uvs: uvs, triangles: tris))
+
         // Head: rigid, at the neck, facing where the head faces.
-        if let s = rig.sprites["head"] {
+        if let s = rig.sprites["head"], let img = rig.images["head"] {
             let neck = world(row: s.anchor.row, offset: s.anchor.offset)
             // A painted head can't look back over its own body: limit the turn.
             let turn = GMath.clamp(neck.fwd.signedAngle(to: pose.heading.normalized(or: neck.fwd)), -0.6, 0.6)
             let f = neck.fwd.rotated(by: turn), left = f.perpendicular
             let m = Affine2(x: -left * k, y: -f * k, sending: Vec2(s.pivot[0], s.pivot[1]), to: neck.point)
-            out.head = m
+            let w = Double(img.width), h = Double(img.height)
+            let corners = [Vec2(0, 0), Vec2(w, 0), Vec2(w, h), Vec2(0, h)]
+            out.meshes.append(TexturedMesh(image: img, positions: corners.map(m.apply), uvs: corners, triangles: [0, 1, 2, 0, 2, 3]))
             if let sn = s.snout { out.snout = m.apply(Vec2(sn[0], sn[1])) }
         }
-
-        // Legs: rigid, swinging and stretching the way the simulated legs do.
-        let names: [LegID: String] = [.frontLeft: "front_left_leg", .frontRight: "front_right_leg",
-                                      .backLeft: "back_left_leg", .backRight: "back_right_leg"]
-        for leg in shape.legs {
-            guard let name = names[leg.id], let s = rig.sprites[name], let foot = s.foot else { continue }
-            let at = world(row: s.anchor.row, offset: s.anchor.offset)
-            let base = Affine2(x: -at.left * k, y: -at.fwd * k, sending: Vec2(s.pivot[0], s.pivot[1]), to: at.point)
-            // Swing: how far the simulated leg turned from its rest direction.
-            let restAngle = (leg.id.isFront ? 0.95 : 2.25) * leg.id.side
-            let rest = at.fwd.rotated(by: restAngle)
-            let v = leg.foot - leg.attach
-            let swing = GMath.clamp(rest.signedAngle(to: v), -1.1, 1.1)
-            let stretch = GMath.clamp(v.length / (BodyPlan.limbReach * L), 0.8, 1.2)
-            // Painted pivot→foot direction in the world, before the swing.
-            let axis = (base.apply(Vec2(foot[0], foot[1])) - at.point).normalized()
-            let lift = 1 + 0.08 * leg.lift
-            func shape(_ e: Vec2) -> Vec2 {
-                // stretch along the leg, a little bigger when lifted, then swing
-                let along = axis * (e.dot(axis) * (stretch - 1))
-                return ((e + along) * lift).rotated(by: swing)
-            }
-            let ex = shape(Vec2(base.a, base.b)), ey = shape(Vec2(base.c, base.d))
-            out.legs.append((name, Affine2(x: ex, y: ey, sending: Vec2(s.pivot[0], s.pivot[1]), to: at.point)))
-        }
-        // Back legs under the front ones.
-        out.legs.sort { ($0.0.hasPrefix("back") ? 0 : 1) < ($1.0.hasPrefix("back") ? 0 : 1) }
         return out
     }
 
@@ -200,27 +230,7 @@ public struct ChameleonMeshPainter {
             canvas.fill(.circle(tip, 0.026 * L), color: tongueTip)
         }
         if let f = look.fly { drawFly(at: f, age: look.flyAge, L: L, on: canvas) }
-        canvas.shadowed(offset: PetPaint.shadowOffset(L), blur: 0.025 * L, color: RGBA(0, 0, 0, shadowOpacity)) {
-            for (name, m) in lay.legs {
-                if let img = rig.images[name] { canvas.draw(img, transform: m, clip: nil) }
-            }
-            drawStrip(lay, on: canvas)
-            if let m = lay.head, let img = rig.images["head"] { canvas.draw(img, transform: m, clip: nil) }
-        }
-    }
-
-    private func drawStrip(_ lay: Layout, on canvas: GeckoCanvas) {
-        let v = lay.vertices, uv = lay.uvs
-        for i in 0..<(v.count - 1) {
-            for j in 0..<(v[i].count - 1) {
-                let a = (v[i][j], uv[i][j]), b = (v[i][j + 1], uv[i][j + 1])
-                let c = (v[i + 1][j + 1], uv[i + 1][j + 1]), d = (v[i + 1][j], uv[i + 1][j])
-                for tri in [(a, b, c), (a, c, d)] {
-                    guard let m = Affine2.mapping((tri.0.1, tri.1.1, tri.2.1), to: (tri.0.0, tri.1.0, tri.2.0)) else { continue }
-                    canvas.draw(rig.body, transform: m, clip: [tri.0.0, tri.1.0, tri.2.0])
-                }
-            }
-        }
+        canvas.drawMeshes(lay.meshes, shadow: (PetPaint.shadowOffset(L), RGBA(0, 0, 0, shadowOpacity)))
     }
 
     private func drawFly(at p: Vec2, age: Double, L: Double, on canvas: GeckoCanvas) {
@@ -237,19 +247,12 @@ public struct ChameleonMeshPainter {
     /// Everything that gets drawn, for the layer bounds.
     public func bounds(_ pose: GeckoPose, look: ChameleonLook) -> Rect {
         guard let lay = layout(pose, look: look) else { return pose.bounds }
-        var pts = lay.vertices.flatMap { $0 }
-        func corners(_ m: Affine2, _ img: PetImage?) {
-            guard let img else { return }
-            let w = Double(img.width), h = Double(img.height)
-            pts += [Vec2(0, 0), Vec2(w, 0), Vec2(w, h), Vec2(0, h)].map(m.apply)
-        }
-        if let m = lay.head { corners(m, rig.images["head"]) }
-        for (name, m) in lay.legs { corners(m, rig.images[name]) }
+        var pts = lay.meshes.flatMap(\.positions)
         let L = pose.length
         if let f = look.fly { let r = 0.06 * L; pts += [f + Vec2(r, r), f - Vec2(r, r)] }
         if let tip = look.tongueTip, look.tongueOut > 0 { let r = 0.04 * L; pts += [tip + Vec2(r, r), tip - Vec2(r, r)] }
         let b = Rect.bounding(pts) ?? pose.bounds
-        let pad = 0.06 * L + 3  // shadow
+        let pad = 0.03 * L + 3  // shadow
         return Rect(x: b.minX - pad, y: b.minY - pad, width: b.width + 2 * pad, height: b.height + 2 * pad)
     }
 }

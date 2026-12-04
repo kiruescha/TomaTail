@@ -137,13 +137,70 @@ landmarks = {
 }
 
 # ---------------------------------------------------------------- sprites
+# Leg bones in the painting (left legs; right legs are mirrored about CX):
+# shoulder/hip pivot → elbow/knee → middle of the hand/foot.
+BONES = {
+    "front_left_leg": [(540, 422), (458, 448), (405, 375)],
+    "back_left_leg": [(538, 697), (462, 660), (418, 735)],
+}
+for k in list(BONES):
+    BONES[k.replace("left", "right")] = [(2 * CX - x, y) for x, y in BONES[k]]
+CELL = 10  # leg mesh grid, source px
+
+torso_a = load("body_torso")[..., 3]
+
+
+def seg_dist(px, py, a, b):
+    a = np.asarray(a, float); b = np.asarray(b, float)
+    d = b - a
+    t = np.clip(((px - a[0]) * d[0] + (py - a[1]) * d[1]) / (d @ d), 0, 1)
+    return np.hypot(px - (a[0] + t * d[0]), py - (a[1] + t * d[1]))
+
+
+def round_root(name):
+    """The leg as painted outside the body, and inside it (and just past its
+    edge) a plain round tube ending in a ball at the shoulder/hip. The
+    cut-out's hidden part had straight edges that showed when the leg turned."""
+    lay = load(name)
+    a = lay[..., 3]
+    p0, p1, _ = BONES[name]
+    d = np.subtract(p1, p0).astype(float); seglen = np.linalg.norm(d); d /= seglen
+    n = np.array([-d[1], d[0]])
+    # where the bone leaves the body, and the limb's thickness a little further on
+    exit_t = next(t for t in np.arange(0, seglen, 1.0)
+                  if torso_a[int(p0[1] + d[1] * t), int(p0[0] + d[0] * t)] < 0.5)
+    q = np.array(p0) + d * min(exit_t + 18, seglen * 0.8)
+    run = []
+    for sgn in (-1, 1):
+        k = 0
+        while k < 80:
+            z = q + n * sgn * (k + 1)
+            if a[int(round(z[1])), int(round(z[0]))] < 0.5: break
+            k += 1
+        run.append(k)
+    r = (run[0] + run[1]) / 2
+    along = (XX - p0[0]) * d[0] + (YY - p0[1]) * d[1]
+    cut = exit_t + 10  # tube up to here, painted limb beyond (soft over 4 px)
+    painted = a * (torso_a < 0.5) * np.clip((along - cut) / 4 + 0.5, 0, 1)
+    tube = np.clip(r + 0.5 - seg_dist(XX, YY, p0, p1), 0, 1) * (a > 0)
+    alpha = np.maximum(painted, tube)
+    rgba = lay.copy(); rgba[..., 3] = alpha
+    return rgba, r
+
+
+YY, XX = np.mgrid[0:H, 0:W].astype(np.float32)
 sprites = {}
 for name in ["head", "front_left_leg", "front_right_leg", "back_left_leg", "back_right_leg"]:
-    img = Image.open(os.path.join(SRC, name + ".png")).convert("RGBA")
+    piv = parts[name]["pivot"]
+    if name == "head":
+        img = Image.open(os.path.join(SRC, name + ".png")).convert("RGBA")
+    else:
+        rgba, radius = round_root(name)
+        img = Image.fromarray((rgba * 255).round().clip(0, 255).astype(np.uint8), "RGBA")
     x0, y0, x1, y1 = img.getbbox()
     x0 -= 2; y0 -= 2; x1 += 2; y1 += 2
-    img.crop((x0, y0, x1, y1)).save(os.path.join(OUT, name + ".png"), optimize=True)
-    piv = parts[name]["pivot"]
+    crop = img.crop((x0, y0, x1, y1))
+    crop.save(os.path.join(OUT, name + ".png"), optimize=True)
     entry = {
         "file": name + ".png",
         "origin": [x0, y0],
@@ -152,16 +209,39 @@ for name in ["head", "front_left_leg", "front_right_leg", "back_left_leg", "back
         "anchor": {"row": row_of(piv["y"]), "offset": float(piv["x"] - CX)},
         "pivot": [piv["x"] - x0, piv["y"] - y0],
     }
-    if name != "head":
-        a = np.asarray(img)[..., 3] > 128
-        yy, xx = np.nonzero(a)
-        dist = np.hypot(xx + 0 - piv["x"], yy - piv["y"])
-        far = dist > 0.8 * dist.max()
-        entry["foot"] = [float(xx[far].mean() - x0), float(yy[far].mean() - y0)]
-    else:
-        a = np.asarray(img)[..., 3] > 128
+    if name == "head":
+        a = np.asarray(crop)[..., 3] > 128
         yy, xx = np.nonzero(a)
         entry["snout"] = [float(CX - x0), float(yy.min() - y0)]
+    else:
+        bones = [[float(x - x0), float(y - y0)] for x, y in BONES[name]]
+        entry["bones"] = bones
+        entry["foot"] = bones[2]
+        # A grid over the sprite, only the cells that have paint, each vertex
+        # weighted between the upper bone and the lower bone (smooth elbow).
+        ca = np.asarray(crop)[..., 3]
+        w, h = crop.size
+        nx, ny = (w + CELL - 1) // CELL, (h + CELL - 1) // CELL
+        verts, weights, index = [], [], {}
+        tris = []
+        for j in range(ny):
+            for i in range(nx):
+                if ca[j * CELL:(j + 1) * CELL, i * CELL:(i + 1) * CELL].max() == 0:
+                    continue
+                corner = []
+                for (ii, jj) in [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]:
+                    if (ii, jj) not in index:
+                        vx, vy = min(ii * CELL, w), min(jj * CELL, h)
+                        d1 = seg_dist(np.float32(vx), np.float32(vy), bones[0], bones[1])
+                        d2 = seg_dist(np.float32(vx), np.float32(vy), bones[1], bones[2])
+                        w2 = d1 ** 2 / max(d1 ** 2 + d2 ** 2, 1e-6)
+                        index[(ii, jj)] = len(verts)
+                        verts.append([float(vx), float(vy)])
+                        weights.append(round(float(w2), 3))
+                    corner.append(index[(ii, jj)])
+                tris += [corner[0], corner[1], corner[2], corner[0], corner[2], corner[3]]
+        entry["mesh"] = {"vertices": verts, "lowerWeights": weights, "triangles": tris}
+        entry["rootRadius"] = radius
     sprites[name] = entry
 
 meta = {

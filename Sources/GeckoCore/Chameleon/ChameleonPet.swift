@@ -137,6 +137,13 @@ public final class ChameleonPet: SimulatedPet {
     /// The middle of the body: where the app samples the colour beneath.
     public var bodyCentre: Vec2 { pose.body.min { abs($0.t - 0.3) < abs($1.t - 0.3) }?.point ?? focus }
     public var activity: PetActivity {
+        let a = paintedActivity
+        // The painted look shows every step of a slow movement: no 30 fps
+        // middle gear for it (drawing it costs about as much as the vector one).
+        return meshPainter != nil && a == .gentle ? .active : a
+    }
+
+    private var paintedActivity: PetActivity {
         let a = simulation.activity
         if tongueTime != nil || fly != nil { return .active }
         if a == .calm && (wave != nil || stress > 0.02 || abs(look.tailCurl - curlTarget) > 0.02 || swayLeft > 0) {
