@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Menu bar app: no Dock icon, no main window. (The .app bundle also sets
         // LSUIElement; this covers running the bare executable with `swift run`.)
         NSApp.setActivationPolicy(.accessory)
-        PaintedPets.use(settings.paintedLook)
+        PaintedPets.use(settings)
         if let dir = NotchGallery.requestedDirectory() {
             NotchGallery.render(to: dir)
             exit(0)
@@ -408,7 +408,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func apply(_ new: AppSettings) {
         let switching = petOverride == nil && new.pet != pet.kind
-        if new.paintedLook != settings.paintedLook { PaintedPets.use(new.paintedLook, on: pet) }
+        for kind in PaintedPets.kinds where new.look(for: kind) != settings.look(for: kind) {
+            PaintedPets.use(new.look(for: kind), for: kind, on: pet)
+        }
         settings = new
         settings.save()
         menu?.settings = new

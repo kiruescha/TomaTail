@@ -7,9 +7,12 @@ description: Turn one PNG of a painted character (top-down lizard-like animal, f
 
 Tomatail can wear painted characters: the painting is cut into a body+tail strip
 (bent along the simulated spine every frame), a rigid head, and four legs with a
-two-bone mesh each (they bend at elbow and knee). The character behaves like the
-chameleon (walks, rolls its tail, shoots its tongue from the snout). It shows up
-in the menu bar menu under **Look** while the chameleon is the pet.
+two-bone mesh each (they bend at elbow and knee). Each painting is for one pet
+(`"pet"` in cut.json): a chameleon painting behaves like the chameleon (walks
+slowly, rolls its tail, shoots its tongue from the snout, changes colour); a
+gecko painting behaves like the gecko (trots, runs, pounces, keeps its colours).
+It shows up in the menu bar menu under **Look** while that pet is the pet;
+each pet remembers its own look.
 
 Until it is merged into main this lives on branch `painted-pets` (worktree
 `.worktrees/chameleon-mesh` in Kirill's repo, pushed to origin): work there,
@@ -65,7 +68,8 @@ rig (like the snake on branch `snake`).
 
    | field | how to pick it |
    |---|---|
-   | `name` | menu name |
+   | `name` | menu name (looked up in the String Catalog, so "Gecko" or "Chameleon" get translated) |
+   | `pet` | `"chameleon"` (default) or `"gecko"`: which pet wears it |
    | `axis_x` | x of the spine (middle of the body, through the snout and the base of the tail) |
    | `neck_y` | where the head meets the body, on the axis (the head turns about this point) |
    | `head_line` | optional `[[x,y],...]` left to right along the head's lower edge, ending a little outside the head on both sides; give it when the edge is curved (the chameleon's is) |
@@ -101,12 +105,14 @@ rig (like the snake on branch `snake`).
    `.build/release/gecko-preview $SP/<id>-preview --mesh 6 --rig Art/PaintedPets/<id>/mesh`.
    Look at `mesh/sheet.png` and `mesh/closeup-*.png`: the body bends smoothly,
    leg roots are round and stay attached, the tongue leaves from the snout tip,
-   the tail rolls at rest. Optionally make a video from `mesh/frames/` with
+   the tail rolls at rest. For a gecko painting use
+   `--gecko-mesh 12 --rig ...` instead (writes `gecko-mesh/`, with the drawn
+   gecko in the same pose next to it). Optionally make a video from `mesh/frames/` with
    ffmpeg (30 fps) to send.
 
 7. **Into the app.** `scripts/make-app.sh` copies every `Art/PaintedPets/*/mesh`
    into the app. Build it, and send Kirill the sheet or the clip. In the app:
-   pick the chameleon as the pet, then menu bar icon → **Look** → the new name.
+   pick its pet (chameleon or gecko), then menu bar icon → **Look** → the new name.
    Before replacing the copy of Tomatail he is running, or anything in /Applications,
    ask him. A separate test app is fine: give the bundle its own id
    (`plutil -replace CFBundleIdentifier -string dev.gecko.mesh-test ...`),

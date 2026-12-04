@@ -56,10 +56,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         stop.isEnabled = !timerIsIdle()
         menu.addItem(stop)
         menu.addItem(.separator())
-        if pet == .chameleon, !PaintedPets.all.isEmpty {
-            let looks = PaintedPets.all.map { ($0.name, settings.paintedLook == $0.id, $0.id) }
-                + [(String(localized: "Drawn", comment: "Menu item: the chameleon drawn in code, not a painted character"),
-                    settings.paintedLook == PaintedPets.drawn, PaintedPets.drawn)]
+        let painted = PaintedPets.looks(for: pet)
+        if !painted.isEmpty {
+            let current = settings.look(for: pet)
+            // A look id that no longer exists shows as the first painting (that's what the pet wears).
+            let shown = current == PaintedPets.drawn || painted.contains { $0.id == current } ? current : painted[0].id
+            let looks = painted.map { ($0.name, shown == $0.id, $0.id) }
+                + [(String(localized: "Drawn", comment: "Menu item: the pet drawn in code, not a painted character"),
+                    shown == PaintedPets.drawn, PaintedPets.drawn)]
             menu.addItem(submenu(String(localized: "Look", comment: "Menu: which painted character the pet is"), looks, #selector(pickLook)))
             menu.addItem(.separator())
         }
@@ -116,8 +120,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func pickLook(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String, id != settings.paintedLook else { return }
-        settings.paintedLook = id; onChange?(settings)
+        guard let id = sender.representedObject as? String, id != settings.look(for: settings.pet) else { return }
+        settings.setLook(id, for: settings.pet); onChange?(settings)
     }
 
     @objc private func pickSpeed(_ sender: NSMenuItem) {
