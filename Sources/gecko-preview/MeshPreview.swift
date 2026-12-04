@@ -9,10 +9,14 @@ import GeckoRender
 //   mesh/frames/*.png   – a walk-stop-walk clip at 30 fps (make a video with ffmpeg)
 //   prints the average paint time per frame at 2x
 
-/// The painted rig in the repository (Art/ChameleonRig/mesh).
+/// The painted chameleon (Art/PaintedPets/chameleon/mesh), or `--rig <mesh dir>`.
 func loadPaintedRig() -> ChameleonMeshRig? {
+    let args = CommandLine.arguments
+    if let i = args.firstIndex(of: "--rig"), i + 1 < args.count {  // a painted pet's mesh/ folder
+        return ChameleonMeshRig.load(from: URL(fileURLWithPath: args[i + 1]), image: PetImageLoader.load)
+    }
     let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    return ChameleonMeshRig.load(from: repo.appendingPathComponent("Art/ChameleonRig/mesh"), image: PetImageLoader.load)
+    return ChameleonMeshRig.load(from: repo.appendingPathComponent("Art/PaintedPets/chameleon/mesh"), image: PetImageLoader.load)
 }
 
 func renderMeshPreviews(to dir: URL, seconds: Double) {

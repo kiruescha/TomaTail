@@ -56,6 +56,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         stop.isEnabled = !timerIsIdle()
         menu.addItem(stop)
         menu.addItem(.separator())
+        if pet == .chameleon, !PaintedPets.all.isEmpty {
+            let looks = PaintedPets.all.map { ($0.name, settings.paintedLook == $0.id, $0.id) }
+                + [(String(localized: "Drawn", comment: "Menu item: the chameleon drawn in code, not a painted character"),
+                    settings.paintedLook == PaintedPets.drawn, PaintedPets.drawn)]
+            menu.addItem(submenu(String(localized: "Look", comment: "Menu: which painted character the pet is"), looks, #selector(pickLook)))
+            menu.addItem(.separator())
+        }
         let take = action(PetText.putClipboard(pet), #selector(takeClipboard))
         take.isEnabled = settings.isVisible
         menu.addItem(take)
@@ -106,6 +113,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func pickPet(_ sender: NSMenuItem) {
         guard let p = (sender.representedObject as? String).flatMap(PetKind.init(rawValue:)), p != settings.pet else { return }
         settings.pet = p; onChange?(settings)
+    }
+
+    @objc private func pickLook(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, id != settings.paintedLook else { return }
+        settings.paintedLook = id; onChange?(settings)
     }
 
     @objc private func pickSpeed(_ sender: NSMenuItem) {

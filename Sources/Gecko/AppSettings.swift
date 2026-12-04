@@ -22,6 +22,8 @@ struct AppSettings: Equatable {
     var interactsWithWindows = true
     /// Which creature lives on the desktop (one at a time).
     var pet: PetKind = .gecko
+    /// Which painted character the chameleon is (Art/PaintedPets/<id>), or "drawn".
+    var paintedLook = "chameleon"
 
     private static let defaults = UserDefaults.standard
 
@@ -36,6 +38,7 @@ struct AppSettings: Equatable {
             // The spider is on hold: whoever had it gets the chameleon.
             s.pet = PetKind.available.contains(v) ? v : .chameleon
         }
+        if let v = defaults.string(forKey: "paintedLook") { s.paintedLook = v }
         return s
     }
 
@@ -46,5 +49,6 @@ struct AppSettings: Equatable {
         Self.defaults.set(followsCursor, forKey: "followCursor")
         Self.defaults.set(interactsWithWindows, forKey: "windowAware")
         Self.defaults.set(pet.rawValue, forKey: "pet")
+        Self.defaults.set(paintedLook, forKey: "paintedLook")
     }
 }

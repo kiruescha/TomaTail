@@ -409,6 +409,23 @@
         }
       }
     },
+    "Drawn" : {
+      "comment" : "Menu item: the chameleon drawn in code, not a painted character",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gezeichnet"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нарисованный"
+          }
+        }
+      }
+    },
     "Drop a file on the pet or into the notch. Hold ⌥ while dragging out to do the opposite." : {
       "comment" : "Hint under the tray settings",
       "localizations" : {
@@ -841,6 +858,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Длинный перерыв ждёт"
+          }
+        }
+      }
+    },
+    "Look" : {
+      "comment" : "Menu: which painted character the pet is",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aussehen"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Облик"
           }
         }
       }

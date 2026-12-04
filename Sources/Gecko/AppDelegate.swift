@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Menu bar app: no Dock icon, no main window. (The .app bundle also sets
         // LSUIElement; this covers running the bare executable with `swift run`.)
         NSApp.setActivationPolicy(.accessory)
-        PaintedChameleon.install()
+        PaintedPets.use(settings.paintedLook)
         if let dir = NotchGallery.requestedDirectory() {
             NotchGallery.render(to: dir)
             exit(0)
@@ -408,6 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func apply(_ new: AppSettings) {
         let switching = petOverride == nil && new.pet != pet.kind
+        if new.paintedLook != settings.paintedLook { PaintedPets.use(new.paintedLook, on: pet) }
         settings = new
         settings.save()
         menu?.settings = new
