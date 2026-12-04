@@ -28,7 +28,7 @@
 .nd-island[data-phase=open] .nd-hit{display:none}
 
 /* peek: two amber eyes on the left of the notch, with a blink */
-.nd-eyes{left:22px;top:calc(var(--de,0px) + var(--nh) / 2 - 3px);display:flex;gap:5px;opacity:0;transform:scaleY(.15);transition:opacity .12s,transform .16s ease-out}
+.nd-eyes{left:15px;top:calc(var(--de,0px) + var(--nh) / 2 - 3px);display:flex;gap:5px;opacity:0;transform:scaleY(.15);transition:opacity .12s,transform .16s ease-out}
 .nd-eyes i{width:6.5px;height:6.5px;border-radius:50%;background:#f5ad33;box-shadow:0 0 4px rgba(255,178,51,.6);position:relative}
 .nd-eyes i::after{content:"";position:absolute;left:50%;top:50%;width:1.6px;height:4.2px;margin:-2.1px 0 0 -.8px;border-radius:1px;background:#000}
 .nd-island[data-phase=peek] .nd-eyes{opacity:1;transform:none;transition-delay:.08s;animation:nd-blink .3s .9s}

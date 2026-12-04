@@ -173,7 +173,7 @@ function layout() {
   G = { W, H, narrow, nw, nh, pw, R, cx, cy, apex, k, v0: solveV(k), map: (u, v) => map(k, u, v), rim, rimY: x => yAt(rim, x), drop };
   const st = root.style;
   st.setProperty('--nw', nw + 'px'); st.setProperty('--nh', nh + 'px'); st.setProperty('--pw', pw + 'px');
-  st.setProperty('--de', drop(sizeFor('peek').w / 2 - 31).toFixed(1) + 'px');
+  st.setProperty('--de', drop(sizeFor('peek').w / 2 - 24).toFixed(1) + 'px');
   const ear = drop(nw / 2 + 29);
   st.setProperty('--dl', ear.toFixed(1) + 'px'); st.setProperty('--dr', ear.toFixed(1) + 'px');
   st.setProperty('--dh', drop(pw / 2 - 70).toFixed(1) + 'px');
@@ -260,7 +260,7 @@ function sizeFor(p) {
   if (!G) return { w: 0, h: 0, t: 6, b: 14 };
   const { nw, nh, pw, W } = G;
   switch (p) {
-    case 'peek': return { w: nw + 14 + 52, h: nh + 3, t: 7, b: 15 };
+    case 'peek': return { w: nw + 14 + 68, h: nh + 3, t: 7, b: 15 };   /* ears of 34: both eyes sit beside the camera */
     case 'open': return { w: pw, h: panelH, t: G.narrow ? 10 : 19, b: G.narrow ? 22 : 24 };
     case 'compact': return { w: nw + 12 + 116, h: nh, t: 6, b: 14 };
     case 'banner': return { w: Math.min(W - 24, Math.max(nw + 12 + 116, 340)), h: nh + 34, t: 12, b: 20 };
