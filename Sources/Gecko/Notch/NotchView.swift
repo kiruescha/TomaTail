@@ -70,8 +70,9 @@ final class NotchModel: ObservableObject {
     let room: PetRoom
     /// The app hears about timer events and pet choices here.
     var onTimerEvents: (([PomodoroEvent]) -> Void)?
-    /// The pet in the room was tapped.
-    var onRoomTap: (() -> Void)?
+    /// The room's door button (Let Out / Call Home) was pressed. The only
+    /// way the panel lets the pet out: hovering or clicking the notch doesn't.
+    var onDoorButton: (() -> Void)?
     /// The tray's items, shown in the room while the pet is at home with them.
     @Published var shelf: [ShelfItem] = []
     /// A file is being dragged over the open notch.

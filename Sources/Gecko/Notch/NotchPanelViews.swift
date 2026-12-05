@@ -84,8 +84,8 @@ struct OpenPanel: View {
                 } else {
                     HStack(alignment: .center, spacing: NotchStyle.margin) {
                         PetRoomView(room: room, tint: tint, shelf: model.shelf, dropTargeted: model.dropTargeted,
-                                    dragItem: { model.dragItem?($0) }, onRemove: { model.onShelfRemove?($0) })
-                            .onTapGesture { model.onRoomTap?() }
+                                    dragItem: { model.dragItem?($0) }, onRemove: { model.onShelfRemove?($0) },
+                                    onDoor: { model.onDoorButton?() })
                         TimerSection(model: model)
                     }
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
