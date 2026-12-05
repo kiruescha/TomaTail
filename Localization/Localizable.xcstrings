@@ -223,6 +223,23 @@
         }
       }
     },
+    "Chameleon is exploring your screen" : {
+      "comment" : "Caption in the notch while the pet walks the desktop",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Chamäleon erkundet deinen Bildschirm"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хамелеон гуляет по экрану"
+          }
+        }
+      }
+    },
     "Chameleon is heading home" : {
       "comment" : "Caption in the notch",
       "localizations" : {
@@ -253,23 +270,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Хамелеон выходит"
-          }
-        }
-      }
-    },
-    "Chameleon is out and about" : {
-      "comment" : "Caption in the notch while the pet walks the desktop",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Das Chamäleon ist unterwegs"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Хамелеон гуляет"
           }
         }
       }
@@ -576,6 +576,23 @@
         }
       }
     },
+    "Gecko is exploring your screen" : {
+      "comment" : "Caption in the notch while the pet walks the desktop",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Gecko erkundet deinen Bildschirm"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Геккон гуляет по экрану"
+          }
+        }
+      }
+    },
     "Gecko is heading home" : {
       "comment" : "Caption in the notch",
       "localizations" : {
@@ -606,23 +623,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Геккон выходит"
-          }
-        }
-      }
-    },
-    "Gecko is out and about" : {
-      "comment" : "Caption in the notch while the pet walks the desktop",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der Gecko ist unterwegs"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Геккон гуляет"
           }
         }
       }
@@ -745,6 +745,23 @@
         }
       }
     },
+    "Leo is exploring your screen" : {
+      "comment" : "Caption in the notch while the pet walks the desktop",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leo erkundet deinen Bildschirm"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лео гуляет по экрану"
+          }
+        }
+      }
+    },
     "Leo is heading home" : {
       "comment" : "Caption in the notch",
       "localizations" : {
@@ -775,23 +792,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Лео выходит"
-          }
-        }
-      }
-    },
-    "Leo is out and about" : {
-      "comment" : "Caption in the notch while the pet walks the desktop",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Leo ist unterwegs"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Лео гуляет"
           }
         }
       }
@@ -1631,6 +1631,23 @@
         }
       }
     },
+    "Spider is exploring your screen" : {
+      "comment" : "Caption in the notch while the pet walks the desktop",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Spinne erkundet deinen Bildschirm"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Паук гуляет по экрану"
+          }
+        }
+      }
+    },
     "Spider is heading home" : {
       "comment" : "Caption in the notch",
       "localizations" : {
@@ -1661,23 +1678,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Паук выходит"
-          }
-        }
-      }
-    },
-    "Spider is out and about" : {
-      "comment" : "Caption in the notch while the pet walks the desktop",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Spinne ist unterwegs"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Паук гуляет"
           }
         }
       }

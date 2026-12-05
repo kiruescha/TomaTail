@@ -116,10 +116,10 @@ enum PetText {
 
     static func isOut(_ pet: PetKind) -> String {
         switch pet {
-        case .gecko: String(localized: "Gecko is out and about", comment: "Caption in the notch while the pet walks the desktop")
-        case .chameleon: String(localized: "Chameleon is out and about", comment: "Caption in the notch while the pet walks the desktop")
-        case .spider: String(localized: "Spider is out and about", comment: "Caption in the notch while the pet walks the desktop")
-        case .corgi: String(localized: "Leo is out and about", comment: "Caption in the notch while the pet walks the desktop")
+        case .gecko: String(localized: "Gecko is exploring your screen", comment: "Caption in the notch while the pet walks the desktop")
+        case .chameleon: String(localized: "Chameleon is exploring your screen", comment: "Caption in the notch while the pet walks the desktop")
+        case .spider: String(localized: "Spider is exploring your screen", comment: "Caption in the notch while the pet walks the desktop")
+        case .corgi: String(localized: "Leo is exploring your screen", comment: "Caption in the notch while the pet walks the desktop")
         }
     }
 }
