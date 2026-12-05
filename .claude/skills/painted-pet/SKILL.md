@@ -154,6 +154,7 @@ holds the same fields as above (fields next to `"poses"` are shared by both):
 | `legs` | optional per leg: only legs that show. Walking dog: just the front paws (`[root inside the body, middle, paw]`); the hind paws are made from them. Lying: all four as painted (they twitch in its sleep) |
 | `matte_threshold` | the white-background cut-off (default 240); raise it (e.g. 247) to keep pale cream fur |
 | `matte_solid` | for fur that fades pale into the white with no outline, or a painted grey drop shadow: only paint darker than this (e.g. 190) is solid, the pale fringe gets alpha from its colour. Without it a light rim shows on the dark den |
+| `hue_shift` | recolour a pet without touching his painting: turns every hue by this many degrees (HSV) after the matte, so the cut stays the same; shading, white and black stay. The gecko uses -33 (lime green → orange). Re-run the cut, then restore `mesh.json` if only the colours should change |
 
 Cut with the same command; it writes `grid-<pose>.png` (with `--grid`),
 `check-<pose>.png`, and `mesh/<pose>/` plus `mesh/pet.json`. Check both

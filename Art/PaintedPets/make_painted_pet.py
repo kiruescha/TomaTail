@@ -55,6 +55,10 @@ CUT (cut.json), everything in painting pixels, origin top-left, y down:
     half_width      optional strip half-width (default: widest body + 10)
     matte_threshold optional: white background brighter than this (0-255,
                     default 240) is cut away
+    hue_shift       optional: turns the painting's colours round the colour
+                    wheel by this many degrees before cutting (shading, white
+                    and black stay as painted); the gecko uses -33 (green to
+                    orange) while painting.png stays as it was painted
 """
 import json, os, sys
 import numpy as np
@@ -90,6 +94,32 @@ def white_matte_core(rgb, cut):
     lab, n = ndi.label(mn < float(cut.get("matte_threshold", 240)))
     sizes = ndi.sum(np.ones_like(lab), lab, range(1, n + 1))
     return ndi.binary_fill_holes(lab == 1 + int(np.argmax(sizes)))
+
+
+def hue_shifted(rgb, degrees):
+    """`rgb` (0-255 floats) with every hue turned by `degrees` (HSV); grey,
+    white and black stay where they are, and so does every value."""
+    r, g, b = (rgb[..., i] / 255 for i in range(3))
+    mx = np.maximum(np.maximum(r, g), b)
+    d = mx - np.minimum(np.minimum(r, g), b)
+    h = np.zeros_like(mx)
+    m = d > 1e-6
+    rr = (mx == r) & m
+    gg = (mx == g) & m & ~rr
+    bb = m & ~rr & ~gg
+    h[rr] = ((g - b)[rr] / d[rr]) % 6
+    h[gg] = (b - r)[gg] / d[gg] + 2
+    h[bb] = (r - g)[bb] / d[bb] + 4
+    h = (h * 60 + degrees) % 360
+    s = np.where(mx > 0, d / np.maximum(mx, 1e-6), 0)
+    c = mx * s
+    x = c * (1 - np.abs((h / 60) % 2 - 1))
+    i = (h // 60).astype(int) % 6
+    z = np.zeros_like(c)
+    R = np.select([i == 0, i == 1, i == 2, i == 3, i == 4, i == 5], [c, x, z, z, x, c])
+    G = np.select([i == 0, i == 1, i == 2, i == 3, i == 4, i == 5], [x, c, c, x, z, z])
+    B = np.select([i == 0, i == 1, i == 2, i == 3, i == 4, i == 5], [z, z, x, c, c, x])
+    return np.stack([R, G, B], -1) * 255 + (mx - c)[..., None] * 255
 
 
 def cut_pose(painting, cut, OUT, check_path):
@@ -150,6 +180,8 @@ def cut_pose(painting, cut, OUT, check_path):
         w = np.clip((alpha - 0.25) / 0.5, 0, 1)[..., None]
         rgb = rgb.copy()
         rgb[band] = np.clip(w * un + (1 - w) * F, 0, 255)[band]
+    if cut.get("hue_shift"):  # after the matte: the cut stays exactly the same
+        rgb = np.clip(hue_shifted(rgb, float(cut["hue_shift"])), 0, 255)
     rgb /= 255
     sil = alpha > 0
     solidA = alpha > 0.5

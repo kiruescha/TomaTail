@@ -1,13 +1,13 @@
 import Foundation
 
-/// Restrained palette: a muted sage body, one darker tone for markings,
-/// warm amber eyes.
+/// Restrained palette: a warm orange body (like the painted gecko), one
+/// darker tone for markings, golden eyes.
 public struct GeckoPalette: Sendable {
-    public var body = RGBA(0.56, 0.68, 0.45)
-    public var markings = RGBA(0.45, 0.57, 0.36)
-    public var toePads = RGBA(0.68, 0.78, 0.56)
-    public var eyeRing = RGBA(0.36, 0.46, 0.29)
-    public var iris = RGBA(0.94, 0.76, 0.37)
+    public var body = RGBA(0.91, 0.56, 0.25)
+    public var markings = RGBA(0.79, 0.43, 0.17)
+    public var toePads = RGBA(0.97, 0.72, 0.46)
+    public var eyeRing = RGBA(0.60, 0.32, 0.13)
+    public var iris = RGBA(0.98, 0.84, 0.42)
     public var pupil = RGBA(0.11, 0.12, 0.10)
     public var highlight = RGBA(1, 1, 1, 0.9)
     public var shadow = RGBA(0, 0, 0)
