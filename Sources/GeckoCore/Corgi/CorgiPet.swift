@@ -383,7 +383,7 @@ public final class CorgiPet: SimulatedPet {
         let looking = Vec2.fromAngle(sim.locomotion.heading + sim.headTurn)
         var want = dir.signedAngle(to: looking)
         if case .lapping = errand, let d = den { want = dir.signedAngle(to: d.bowl - neck) }
-        want = GMath.clamp(want, -0.85, 0.85) * (1 - 0.6 * look.rest)
+        want = GMath.clamp(want, -0.6, 0.6) * (1 - 0.6 * look.rest)
         headAngle += (want - headAngle) * (1 - exp(-dt * 9))
 
         // Play bow: before a pounce at the pointer (the crouch), and before zoomies.
@@ -489,7 +489,7 @@ public final class CorgiPet: SimulatedPet {
                 sim.errand(to: d.toy - (d.toy - sim.locomotion.position).normalized() * (0.1 * L))
             }
         case .toBowl:
-            if snout.distance(to: d.bowl) < d.bowlRadius * 1.1 || (sim.behaviour.target == nil && sim.locomotion.speed < 0.05 * L) {
+            if snout.distance(to: d.bowl) < d.bowlRadius * 0.4 || (sim.behaviour.target == nil && sim.locomotion.speed < 0.05 * L) {
                 sim.rest(30, facing: (d.bowl - sim.locomotion.position).angle)
                 errand = .lapping(0)
             }
@@ -552,8 +552,11 @@ public final class CorgiPet: SimulatedPet {
         guard let d = den else { return }
         let L = simulation.settings.length
         let from = simulation.locomotion.position
-        // Stand just off the bowl's rim, on his side of it.
-        let spot = d.bowl + (from - d.bowl).normalized(or: Vec2(-1, 0)) * (d.bowlRadius + 0.02 * L)
+        // Stand by the bowl, on his side of it, with his muzzle over the water
+        // (the simulation steers the head end; the snout is a little ahead).
+        let snout = meshPainter?.snout(mammalPose) ?? mammalPose.frame(at: 0).point
+        let ahead = GMath.clamp(snout.distance(to: from), 0.04 * L, 0.2 * L)
+        let spot = d.bowl + (from - d.bowl).normalized(or: Vec2(-1, 0)) * max(ahead - 0.6 * d.bowlRadius, 0.02 * L)
         errand = .toBowl
         simulation.errand(to: spot)
     }
@@ -580,10 +583,13 @@ public final class CorgiPet: SimulatedPet {
         let neck = spine.sample(at: neckT).point
         let dir = (neck - spine.sample(at: 0.6).point).normalized(or: sim.locomotion.forward)
         let pivot = neck - dir * (0.25 * L)
+        // Lying flat (the frog pose) the back is straight, whatever the
+        // simulation's curled-up spine says.
+        let stiffness = tuning.stiffness + (1 - tuning.stiffness) * 0.9 * look.rest
         let wiggle = tuning.wiggle * wiggleAmount * sin(stepPhase + 0.35)
         var centre: [(t: Double, point: Vec2)] = Self.centreTs.map { t in
             let line = neck + dir * ((neckT - t) * L)
-            let bent = t <= neckT ? line : Vec2.lerp(spine.sample(at: t).point, line, tuning.stiffness)
+            let bent = t <= neckT ? line : Vec2.lerp(spine.sample(at: t).point, line, stiffness)
             return (t, bent)
         }
         // The rump swings about the middle of the back; the shoulders give

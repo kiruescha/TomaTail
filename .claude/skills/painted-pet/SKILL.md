@@ -1,6 +1,6 @@
 ---
 name: painted-pet
-description: Turn one PNG of a painted character (top-down lizard-like animal, four legs, tail) into a mesh-deformed pet in Tomatail, choosable in the menu under Look. Use when Kirill sends a character PNG and wants it in the app, or asks to add, fix or re-cut a painted pet.
+description: Turn a painted character into a mesh-deformed pet in Tomatail, choosable in the menu under Look. One PNG for a top-down lizard-like animal (four legs, tail); two PNGs (walking + lying) for a mammal such as the corgi Leo. Use when Kirill sends character PNGs and wants them in the app, or asks to add, fix or re-cut a painted pet.
 ---
 
 # Painted pet from one PNG
@@ -14,9 +14,10 @@ gecko painting behaves like the gecko (trots, runs, pounces, keeps its colours).
 It shows up in the menu bar menu under **Look** while that pet is the pet;
 each pet remembers its own look.
 
-Until it is merged into main this lives on branch `painted-pets` (worktree
-`.worktrees/chameleon-mesh` in Kirill's repo, pushed to origin): work there,
-not in a checkout without `Art/PaintedPets/`.
+Mammals (the corgi, `"pet": "corgi"`) are cut from **two paintings**, one per
+pose (standing/walking and lying flat), and cross-fade between them: see
+"Mammals" below. The lizard pipeline is in main; the mammal one came with
+branch `corgi-leo` (until that is merged, work there for a mammal).
 
 Everything lives in `Art/PaintedPets/<id>/`:
 
@@ -121,6 +122,55 @@ rig (like the snake on branch `snake`).
 8. **Keep it.** Commit `Art/PaintedPets/<id>/painting.png`, `cut.json` and
    `mesh/` (not `grid.png`/`check.png`, they're ignored) on the working branch and push
    it to `origin` (kiruescha/TomaTail, private). Don't merge into main without his OK.
+
+## Mammals: two poses (the corgi)
+
+A dog has no tail to carry the body and lies down very differently from how it
+stands, so it gets two paintings of the same animal at the **same scale and
+position** (same `axis_x`, head at the same height): `painting-walk.png`
+(standing, legs mostly hidden under the body; at most the front paws show at
+the sides) and `painting-rest.png` (lying flat, e.g. a corgi's "frog sploot":
+front paws forward beside the head, hind legs stretched out behind). Leo
+(`Art/PaintedPets/leo/`) is the known-good example.
+
+`cut.json` then has `"body_plan": "mammal"` and a `"poses"` object; each pose
+holds the same fields as above (fields next to `"poses"` are shared by both):
+
+```json
+{"name": "Leo", "pet": "corgi", "body_plan": "mammal", "axis_x": 627,
+ "matte_threshold": 247, "matte_solid": 190,
+ "poses": {"walk": {"neck_y": 310, "shoulder_y": 600, "hip_y": 900, "rump_y": 1168,
+                    "head_poly": [[...]], "tube": [[262, 115], ...],
+                    "legs": {"front_left": [[492, 630], [468, 630], [452, 630]]}},
+           "rest": {"neck_y": 310, ..., "legs": {"front_left": [...], "back_left": [...]}}}}
+```
+
+| field | how to pick it |
+|---|---|
+| `rump_y` | instead of `tail_base_y`/`trace_from_y`: the back end of the body on the axis (no tail; the strip runs straight down to here) |
+| `neck_y` | the **same anatomical point in both poses** (the poses are lined up on it): the back of the skull, between the ears. The head (with its ears) turns about it |
+| `head_poly` | `[[x,y],...]` round the head and ears, by hand: needed when paws lie against the head (the frog pose) or ears lie on the shoulders |
+| `tube` | optional `[[y, half_width], ...]`: the body's half-width set by hand where paws or ears touch it (otherwise the measured width takes them in and the paw ends up in the body strip). Under the head keep it to the neck's width, or the hidden fill shows when the head turns |
+| `legs` | optional per leg: only legs that show. Walking dog: just the front paws (`[root inside the body, middle, paw]`); the hind paws are made from them. Lying: all four as painted (they twitch in its sleep) |
+| `matte_threshold` | the white-background cut-off (default 240); raise it (e.g. 247) to keep pale cream fur |
+| `matte_solid` | for fur that fades pale into the white with no outline, or a painted grey drop shadow: only paint darker than this (e.g. 190) is solid, the pale fringe gets alpha from its colour. Without it a light rim shows on the dark den |
+
+Cut with the same command; it writes `grid-<pose>.png` (with `--grid`),
+`check-<pose>.png`, and `mesh/<pose>/` plus `mesh/pet.json`. Check both
+check images as in step 5; also composite the cut on a dark colour (the den is
+dark brown) and look for a light rim.
+
+Preview: `.build/release/gecko-preview <out> --corgi [--rig Art/PaintedPets/<id>/mesh]`
+writes `<out>/leo/sheet.png` (walk phases, play bow, zoomies, standing, frog
+rest, asleep, lapping) and 30 fps frame folders `walk`, `zoomies`, `den-rest`,
+`lap`, `sleep` (ffmpeg them into mp4s). Look for: the rump wiggling with the
+steps, a clean cross-fade into the frog pose, the snout over the water when
+lapping, paws twitching asleep, nothing peeking out from under the head when
+it turns.
+
+A new mammal kind (not a corgi) needs its own pet in GeckoCore (CorgiPet is
+the model: MammalRig + MammalMeshPainter on the gecko's simulation) and a case
+in `PaintedPets.swift`; tell Kirill that before cutting.
 
 ## Limits worth telling him
 

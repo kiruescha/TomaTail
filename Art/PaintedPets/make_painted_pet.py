@@ -118,7 +118,15 @@ def cut_pose(painting, cut, OUT, check_path):
         rgb = rgb.copy()
     else:  # white background: matte it (colour decontaminated at the edge)
         core = white_matte_core(rgb, cut)
-        solid = ndi.binary_erosion(core, iterations=2)
+        if "matte_solid" in cut:
+            # Fur fading pale into the white (no outline): only paint darker
+            # than matte_solid (or enclosed by it) counts as solid; the pale
+            # fringe outside it gets its alpha from the colour, so it does not
+            # show as a light rim on a dark background.
+            solid = ndi.binary_fill_holes(core & (rgb.min(2) < float(cut["matte_solid"])))
+            solid = ndi.binary_erosion(solid, iterations=1)
+        else:
+            solid = ndi.binary_erosion(core, iterations=2)
         band = ndi.binary_dilation(core, iterations=3) & ~solid
         _, (iy, ix) = ndi.distance_transform_edt(~solid, return_indices=True)
         F = rgb[iy, ix]
@@ -126,6 +134,16 @@ def cut_pose(painting, cut, OUT, check_path):
         alpha[solid] = 1
         fb = F - 255; cb = rgb - 255
         alpha[band] = np.clip((fb * cb).sum(2) / np.maximum((fb * fb).sum(2), 1), 0, 1)[band]
+        if "matte_solid" in cut:
+            # A grey drop shadow or glow painted round the animal has no hue:
+            # next to coloured fur, a pixel is only as opaque as its colour is
+            # strong (half the fur's chroma: half covered).
+            chroma = lambda c: c.max(2) - c.min(2)
+            # (Darker than the fur next to it is shadow too: fur fading into
+            # white only gets lighter.) The fringe left fades a little faster.
+            shade = (chroma(F) > 25) | (rgb.mean(2) < F.mean(2) - 3)
+            cap = np.where(shade, chroma(rgb) / np.maximum(chroma(F), 1), 1.0)
+            alpha[band] = (np.minimum(alpha, np.clip(cap * 1.15, 0, 1)) ** 1.6)[band]
         alpha[alpha < 0.02] = 0
         a3 = alpha[..., None]
         un = (rgb - (1 - a3) * 255) / np.maximum(a3, 1e-3)
@@ -196,6 +214,13 @@ def cut_pose(painting, cut, OUT, check_path):
         # under the head the body keeps its neck width
         wv[rows < NECK] = wv[np.searchsorted(rows, NECK)]
         half[side] = ndi.gaussian_filter1d(wv, 3)
+        if "tube" in cut:
+            # The body's half-width set by hand, [[y, half], ...] (where paws lie
+            # against the body, as a dog's front legs beside its head and ears,
+            # the measured width would take the paws in).
+            k = np.array(cut["tube"], float)
+            inside = (rows >= k[:, 0].min()) & (rows <= k[:, 0].max())
+            half[side][inside] = np.interp(rows[inside], k[:, 0], k[:, 1])
     tube = np.zeros((H, W), bool)
     for i, y in enumerate(rows):
         tube[y, int(CX - half["left"][i]):int(CX + half["right"][i]) + 1] = True
