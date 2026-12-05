@@ -33,6 +33,9 @@ const I = {
   minus: svg('<path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>'),
   house: svg('<path fill="currentColor" d="M8 1.6 1.2 7.4c-.5.4-.2 1.1.4 1.1H3v5.2c0 .5.4.9.9.9h2.6v-3.8h3v3.8h2.6c.5 0 .9-.4.9-.9V8.5h1.4c.6 0 .9-.7.4-1.1z"/>'),
   tray: svg('<path fill="currentColor" d="M8 1.5a1 1 0 0 1 1 1v4.6l1.4-1.4a1 1 0 1 1 1.4 1.4L8 10.9 4.2 7.1a1 1 0 0 1 1.4-1.4L7 7.1V2.5a1 1 0 0 1 1-1zM1.8 9.5h2.6l1.3 2h4.6l1.3-2h2.6v3.6c0 .8-.6 1.4-1.4 1.4H3.2c-.8 0-1.4-.6-1.4-1.4z"/>'),
+  drag: svg('<path d="M6.2 8.4V3.6a1.2 1.2 0 0 1 2.4 0v4m0-1a1.2 1.2 0 0 1 2.4 0v1.2m0-.6a1.2 1.2 0 0 1 2.4 0v2.9a4.4 4.4 0 0 1-4.4 4.4h-.5a4 4 0 0 1-3.2-1.6L2.9 9.8a1.2 1.2 0 0 1 1.9-1.4l1.4 1.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'),
+  check: svg('<path d="M3.2 8.4l3 3 6.6-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'),
+  down: svg('<path d="M8 3v9.5M4 8.8l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
   up: svg('<path d="M8 13V3.5M4 7.2 8 3.2l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
   tomato: '<svg viewBox="0 0 12 12" aria-hidden="true"><ellipse cx="6" cy="6.9" rx="5.2" ry="4.8" fill="#ff453a"/><rect x="3" y="1" width="6" height="2.4" rx="1.2" fill="#30d158"/></svg>'
 };
@@ -74,7 +77,8 @@ const nextPhase = () => T.phase === 'focus' ? (T.round >= T.s.rounds ? 'longBrea
 
 /* ---------- app settings shown in the notch ---------- */
 const SIZES = [['S', 0.73], ['M', 1], ['L', 1.36]], SPEEDS = [['Calm', 0.65], ['Normal', 1], ['Lively', 1.4]], HOME = [5, 10, 20, 30, 0];
-const A = { pet: 'gecko', size: 1, speed: 1, home: 10, follows: true, windows: true, visible: true, access: false, removeAfter: false };
+const PETS = [['gecko', 'Gecko', 'the gecko'], ['chameleon', 'Chameleon', 'the chameleon'], ['leo', 'Leo', 'Leo']];
+const A = { pet: 'gecko', sounds: false, size: 1, speed: 1, home: 10, follows: true, windows: true, visible: true, access: false, removeAfter: false };
 const shelf = [];
 
 /* ---------- markup ---------- */
@@ -126,9 +130,14 @@ root.innerHTML = `
   <svg class="nd-layer nd-bezel" aria-hidden="true"></svg>
   <div class="nd-layer nd-glare" aria-hidden="true"></div>
   <span class="nd-halo" aria-hidden="true"></span>
-  <button class="nd-badge" type="button"><span class="cue"></span><span>Try it before downloading — <b>${touchOnly ? 'tap' : 'hover'} the notch</b></span><span class="arrow">${I.up}</span></button>
-  <div class="nd-cap" aria-hidden="true">Live demo · the timer runs 60× faster${touchOnly ? '' : ' · drop a file on the notch'}</div>
-</div>`;
+  <div class="nd-guide" role="status" aria-live="polite">
+    <div class="nd-badge" tabindex="0" role="button"><span class="cue"><i class="ok">${I.check}</i></span><span class="gt"></span><span class="arrow"></span><button class="nd-gx" type="button" aria-label="Hide the tour">${I.x}</button></div>
+    <div class="nd-dots" aria-hidden="true"></div>
+    <button class="nd-pick" type="button" hidden>or pick a file of your own</button><input class="nd-input" type="file" hidden>
+  </div>
+  <div class="nd-cap" aria-hidden="true">Live demo · the timer runs 60× faster</div>
+</div>
+<div class="nd-sample" hidden aria-label="A sample file: drag it onto the pet" role="img"><span class="doc"><i>PDF</i></span><span class="nm">Plan.pdf</span></div>`;
 root.setAttribute('role', 'region');
 root.setAttribute('aria-label', 'Interactive demo of Tomatail in a MacBook notch');
 const $ = s => root.querySelector(s);
@@ -178,7 +187,6 @@ function layout() {
   st.setProperty('--dl', ear.toFixed(1) + 'px'); st.setProperty('--dr', ear.toFixed(1) + 'px');
   st.setProperty('--dh', drop(pw / 2 - 70).toFixed(1) + 'px');
   st.setProperty('--db', drop(110).toFixed(1) + 'px');
-  badge.style.top = (apex + nh + (narrow ? 26 : 34)) + 'px';
   halo.style.top = apex + 'px';
   cam.style.top = (nh / 2 - 3.5 + 1) + 'px';
   /* layers behind the glass sit 40px deeper; scale them back to their natural size */
@@ -311,7 +319,8 @@ function setPhase(p) {
   hit.setAttribute('aria-expanded', p === 'open');
   root.classList.toggle('is-open', p === 'open');
   root.classList.toggle('is-busy', p === 'compact' || p === 'banner');
-  if (p === 'open') { root.classList.add('seen'); measure(); renderAll(); }
+  if (p === 'open') { root.classList.add('seen'); done.open = true; measure(); renderAll(); }
+  guide();
   retarget();
   wake();
 }
@@ -347,7 +356,7 @@ function onMove(e) {
 root.addEventListener('pointermove', onMove);
 root.addEventListener('pointerdown', e => {
   const p = local(e); ptr = p; lastMove = awaySince = performance.now();
-  if (phase === 'open' && !insideOpen(p) && !e.target.closest('.nd-badge')) close();
+  if (phase === 'open' && !insideOpen(p) && !e.target.closest('.nd-guide,.nd-sample')) close();
 });
 root.addEventListener('pointerleave', e => {
   tiltTarget.on = false;
@@ -358,7 +367,6 @@ root.addEventListener('pointerleave', e => {
   if (phase === 'open' && (!pinned || entered)) close();
 });
 hit.addEventListener('click', () => openNow(true));
-badge.addEventListener('click', () => openNow(true));
 root.addEventListener('keydown', e => { if (e.key === 'Escape' && phase === 'open') { close(); hit.focus(); } });
 
 /* ---------- cursor-tracking tilt, with parallax from the layers' depth ---------- */
@@ -387,19 +395,20 @@ function mountRoom() { if (roomPet) roomPet.destroy(); roomPet = Pets ? Pets.mou
 function deskFrom() { return { x: G.cx, y: G.apex + G.nh - 2 }; }
 function letOut() {
   if (petOut || !Pets || !Pets.supports(A.pet, 'desk')) return;
-  petOut = true; going = false; room.classList.add('out'); awaySince = performance.now();
+  petOut = true; going = false; done.out = true; room.classList.add('out'); awaySince = performance.now();
   deskPet = Pets.mount(desk, Object.assign({ kind: A.pet, place: 'desk', from: deskFrom(), follows: A.follows, visible: A.visible }, petState()));
   trip = 'leaving'; clearTimeout(tripTimer); tripTimer = setTimeout(() => { if (trip === 'leaving') { trip = null; updateDoor(); } }, 1600);
-  updateDoor(); wake();
+  updateDoor(); wake(); guide();
 }
-function callHome() {
+function callHome(arrived) {
   if (!petOut || going) return;
   going = true; trip = 'home'; updateDoor();
   const d = deskFrom();
   /* home is the notch itself: done once the head is under it */
-  deskPet.recall({ x: d.x, y: G.apex + 4, r: Math.max(G.nh, G.nw * 0.3) }, () => { deskPet.destroy(); deskPet = null; petOut = false; going = false; trip = null; room.classList.remove('out'); updateDoor(); });
+  deskPet.recall({ x: d.x, y: G.apex + 4, r: Math.max(G.nh, G.nw * 0.3) }, () => { deskPet.destroy(); deskPet = null; petOut = false; going = false; trip = null; room.classList.remove('out'); updateDoor(); handOver(); if (typeof arrived === 'function') arrived(); guide(); });
 }
-const petName = () => A.pet === 'chameleon' ? 'Chameleon' : 'Gecko';
+const petRow = () => PETS.find(p => p[0] === A.pet) || PETS[0];
+const petName = () => petRow()[1], petRef = () => petRow()[2];
 let trip = null;   /* 'leaving' | 'home' while the pet walks out or back, like PetRoom.trip */
 function updateDoor() {
   const out = petOut || trip === 'leaving', door = $('.nd-door');
@@ -407,12 +416,12 @@ function updateDoor() {
   door.querySelector('.tx').textContent = out ? 'Call Home' : 'Let Out';
   door.classList.toggle('busy', trip === 'home');
   door.setAttribute('aria-label', out ? 'Call home' : 'Let out');
-  room.title = (out ? 'Click to call the ' : 'Click to let the ') + petName().toLowerCase() + (out ? ' home' : ' out');
+  room.title = (out ? 'Click to call ' : 'Click to let ') + petRef() + (out ? ' home' : ' out');
   /* one caption at a time: a drop beats a walk, a walk beats "out" */
   const cap = $('.nd-caption'), drop = room.classList.contains('drop');
   let c = null;
-  if (drop) c = [I.tray, petOut ? `Let go — I’ll pass it to the ${petName().toLowerCase()}` : `Let go: the ${petName().toLowerCase()} will take it`];
-  else if (trip === 'home') c = [I.house, `${petName()} is heading home`];
+  if (drop) c = [I.tray, petOut ? `Let go — I’ll pass it to ${petRef()}` : `Let go: ${petRef()} will take it`];
+  else if (trip === 'home') c = [I.house, carrying ? `${petName()} is bringing your file` : `${petName()} is heading home`];
   else if (trip === 'leaving') c = [I.out, `${petName()} is heading out`];
   else if (petOut) c = [I.out, `${petName()} is out and about`];
   cap.hidden = !c; cap.classList.toggle('drop', drop);
@@ -489,12 +498,12 @@ function renderSettings() {
   const tabs = ['Pet', 'Timer', 'Tray'], ti = ['pet', 'timer', 'tray'].indexOf(tab);
   let left = '', right = '';
   if (tab === 'pet') {
-    left = row('Pet', seg('pet', ['Gecko', 'Chameleon'], A.pet === 'gecko' ? 0 : 1, 74))
+    left = row('Pet', seg('pet', PETS.map(p => p[1]), PETS.findIndex(p => p[0] === A.pet), 70))
       + row('Size', seg('size', SIZES.map(s => s[0]), SIZES.findIndex(s => s[1] === A.size), 30))
       + row('Speed', seg('speed', SPEEDS.map(s => s[0]), SPEEDS.findIndex(s => s[1] === A.speed), 52))
       + row('Home after', seg('home', HOME.map(m => m ? m : '∞'), HOME.indexOf(A.home), 26));
     right = row('Follows the pointer', sw('follows', A.follows)) + row('Walks on windows', sw('windows', A.windows)) + row('Visible on screen', sw('visible', A.visible))
-      + row(A.pet === 'chameleon' ? 'Exact chameleon colors' : 'Precise window tracking', A.access ? '<span class="nd-ok">✓</span>' : '<button type="button" class="nd-act" data-allow>Allow</button>');
+      + (A.pet === 'leo' ? row('Pet sounds', sw('sounds', A.sounds)) : row(A.pet === 'chameleon' ? 'Exact chameleon colors' : 'Precise window tracking', A.access ? '<span class="nd-ok">✓</span>' : '<button type="button" class="nd-act" data-allow>Allow</button>'));
   } else if (tab === 'timer') {
     left = row('Focus', step('focus', T.s.focus / 60, 5, 120, true)) + row('Break', step('shortBreak', T.s.shortBreak / 60, 1, 30, true))
       + row('Long break', step('longBreak', T.s.longBreak / 60, 5, 60, true)) + row('Rounds to long break', step('rounds', T.s.rounds, 2, 8, false));
@@ -514,12 +523,12 @@ settingsEl.addEventListener('click', e => {
   if (sg) {
     const i = +b.dataset.i, k = sg.dataset.seg;
     if (k === 'tab') { tab = ['pet', 'timer', 'tray'][i]; renderSettings(); remeasure(); return; }
-    if (k === 'pet') { const kind = i ? 'chameleon' : 'gecko'; if (kind !== A.pet) { A.pet = kind; A.access = false; if (petOut) { deskPet.destroy(); deskPet = null; petOut = false; room.classList.remove('out'); } mountRoom(); updateDoor(); } }
+    if (k === 'pet') { const kind = PETS[i][0]; if (kind !== A.pet) { A.pet = kind; A.access = false; done.pets = true; carrying = null; if (petOut) { deskPet.destroy(); deskPet = null; petOut = false; going = false; trip = null; room.classList.remove('out'); } mountRoom(); updateDoor(); } }
     if (k === 'size') { A.size = SIZES[i][1]; pushPet(); }
     if (k === 'speed') { A.speed = SPEEDS[i][1]; pushPet(); }
     if (k === 'home') A.home = HOME[i];
     sg.style.setProperty('--si', i); [...sg.children].forEach((c, j) => c.classList.toggle('on', j === i));
-    if (k === 'pet') renderSettings();
+    if (k === 'pet') { renderSettings(); guide(); }
     return;
   }
   if (b.dataset.sw) {
@@ -549,7 +558,7 @@ $('.nd-gear').addEventListener('click', () => {
   $('.nd-gear').innerHTML = showsSettings ? I.x : I.sliders;
   $('.nd-gear').setAttribute('aria-label', showsSettings ? 'Close settings' : 'Settings');
   if (showsSettings) renderSettings();
-  renderTimer(); remeasure();
+  renderTimer(); remeasure(); guide();
 });
 $('.nd-presets').addEventListener('click', e => { const b = e.target.closest('[data-preset]'); if (!b) return; Object.assign(T.s, PRESETS[+b.dataset.preset][1]); renderTimer(); });
 $('.nd-ctl').addEventListener('click', e => {
@@ -565,7 +574,8 @@ function renderAll() { renderTimer(); renderShelf(); if (showsSettings) renderSe
 /* timer events: the pet sleeps at home during focus, comes out to play on a break */
 function handle(events) {
   for (const [ev, ph] of events) {
-    if (ev === 'started' && ph === 'focus' && petOut) callHome();
+    if (ev === 'started' && ph === 'focus') { done.focus = true; if (petOut) callHome(); }
+    if (ev === 'started' && ph !== 'focus') done.brk = true;
     if (ev === 'started' && ph !== 'focus' && !petOut && A.visible) setTimeout(letOut, 500);
     if (ev === 'finished') {
       if (T.s.sound) chime(ph === 'focus');
@@ -573,7 +583,7 @@ function handle(events) {
       if (phase !== 'open') showBanner(ph);
     }
   }
-  if (events.length) { pushPet(); renderTimer(); if (phase === 'compact' && idle()) setPhase('rest'); if (phase === 'rest' && !idle()) setPhase('compact'); }
+  if (events.length) { guide(); pushPet(); renderTimer(); if (phase === 'compact' && idle()) setPhase('rest'); if (phase === 'rest' && !idle()) setPhase('compact'); }
 }
 function showBanner(ended) {
   const b = $('.nd-banner');
@@ -600,13 +610,193 @@ function chime(focusDone) {
 /* ---------- file tray: drop files from your own desktop onto the notch ---------- */
 let dragDepth = 0;
 const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-root.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; if (phase !== 'open') openNow(true); room.classList.add('drop'); updateDoor(); });
-root.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+root.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; if (!petOut || going) { if (phase !== 'open') openNow(true); room.classList.add('drop'); updateDoor(); } });
+root.addEventListener('dragover', e => {
+  if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+  /* with the pet out, a file held over it goes to the pet; over the notch, into the tray */
+  const p = local(e); ptr = p; lastMove = performance.now();
+  if (petOut && !going) { overPet = onPet(p); root.classList.toggle('pet-hover', overPet); if (!overPet && hot(p) && phase !== 'open') { openNow(true); room.classList.add('drop'); updateDoor(); } }
+  wake();
+});
 root.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; room.classList.remove('drop'); updateDoor(); } });
 root.addEventListener('drop', e => {
-  if (!hasFiles(e)) return; e.preventDefault(); dragDepth = 0; room.classList.remove('drop'); updateDoor();
+  if (!hasFiles(e)) return; e.preventDefault(); dragDepth = 0; room.classList.remove('drop'); root.classList.remove('pet-hover'); updateDoor();
+  const p = local(e);
+  if (petOut && !going && onPet(p) && phase !== 'open') { overPet = false; const f = e.dataTransfer.files[0]; if (f) giveToPet({ name: f.name, type: f.type || '', blob: f }); return; }
   for (const f of e.dataTransfer.files) addFile(f.name, f.type || '', f);
+  if (petOut || done.out) done.file = true;
+  guide();
   if (showsSettings) { showsSettings = false; panel.classList.remove('set'); $('.nd-gear').innerHTML = I.sliders; remeasure(); }
+});
+
+/* ---------- the guided tour: one pill under the notch that walks you through the app ----------
+   Each step waits for you to do the thing (open the notch, let the pet out, hand it a file, focus,
+   take a break, meet the other pets); the pill ticks, then morphs into the next hint. */
+const done = { open: false, out: false, file: false, focus: false, brk: false, pets: false };
+const ORDER = ['open', 'out', 'file', 'focus', 'brk', 'pets', 'end'];
+let tourOff = false, carrying = null, overPet = false, lastStep = null, shownKey = '', swapTimer = 0;
+const guideEl = $('.nd-guide'), gText = $('.nd-badge .gt'), gArrow = $('.nd-badge .arrow'), dotsEl = $('.nd-dots'), pickBtn = $('.nd-pick'), input = $('.nd-input'), sample = $('.nd-sample');
+dotsEl.innerHTML = '<i></i>'.repeat(ORDER.length);
+const currentStep = () => ORDER.find(k => k === 'end' || !done[k]);
+function stepText(k) {
+  const open = phase === 'open', P = petName(), ref = petRef(), it = A.pet === 'leo' ? 'him' : 'it';
+  const then = s => open ? `<b>${s}</b>` : `<b>open the notch, ${s}</b>`;
+  switch (k) {
+    case 'open': return [`Try it before downloading — <b>${touchOnly ? 'tap' : 'hover'} the notch</b>`, I.up];
+    case 'out': return [`Meet ${open ? ref : 'your pet'} — ${then('press Let Out')}`, I.up];
+    case 'file':
+      if (carrying) return [`${P} is bringing your file home…`, I.house];
+      if (S.drag && overPet) return [`Let go — <b>${ref} will take it</b>`, I.check];
+      if (petOut && !going) return [`Hand ${ref} a file — <b>drag this onto ${it}</b>`, I.drag];
+      return [`Hand it a file — <b>drag this onto the notch</b>`, I.drag];
+    case 'focus': return [`Ready to focus? ${then('press ▶')}`, I.up];
+    case 'brk': return running() && T.phase === 'focus'
+      ? [`${P} naps while you focus · 25 min take 25 s here · ${open ? '<b>or press ⏭</b>' : '<b>or skip ahead</b>'}`, I.up]
+      : [`Pause, skip or reset any time — ${then('press ▶ for a break')}`, I.up];
+    case 'pets': return showsSettings && open ? [`<b>Pick a pet</b> · Leo the corgi is coming soon`, I.up] : [`Meet the others — ${then('press ⚙')}`, I.up];
+    default: return [`That’s Tomatail · <b>download it free</b>`, I.down];
+  }
+}
+function guide(force) {
+  if (!G) return;
+  const k = currentStep();
+  root.dataset.step = tourOff ? '' : k;
+  guideEl.classList.toggle('off', tourOff);
+  showSample(!tourOff && k === 'file' && !carrying);
+  pickBtn.hidden = !(touchOnly && k === 'file' && !carrying);
+  [...dotsEl.children].forEach((d, i) => { d.className = i < ORDER.indexOf(k) ? 'd' : i === ORDER.indexOf(k) ? 'on' : ''; });
+  const [html, arrow] = stepText(k), key = k + '|' + html;
+  if (key === shownKey && !force) return;
+  const advanced = lastStep && lastStep !== k && ORDER.indexOf(k) > ORDER.indexOf(lastStep);
+  lastStep = k; shownKey = key;
+  clearTimeout(swapTimer);
+  const swap = () => {
+    const from = badge.offsetWidth;
+    badge.style.width = 'auto'; gText.innerHTML = html; gArrow.innerHTML = arrow;
+    const to = badge.offsetWidth;
+    if (!reduce && from && Math.abs(to - from) > 1) {
+      badge.style.width = from + 'px'; void badge.offsetWidth; badge.style.width = to + 'px';
+      swapTimer = setTimeout(() => { badge.style.width = 'auto'; }, 520);
+    }
+    if (!reduce && !force) gText.animate([{ opacity: 0, filter: 'blur(5px)', transform: 'translateY(5px)' }, { opacity: 1, filter: 'blur(0)', transform: 'none' }], { duration: 460, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  };
+  if (advanced && !reduce) {
+    /* a moment of ✓ before the next hint */
+    badge.classList.add('ticked');
+    swapTimer = setTimeout(() => { badge.classList.remove('ticked'); swap(); }, 650);
+  } else swap();
+}
+let gTop = -1;
+function placeGuide() {
+  if (!G) return false;
+  const h = phase === 'banner' ? G.nh : Math.max(G.nh, sp.h.x);
+  const top = Math.round(G.apex + h + (phase === 'open' ? 22 : G.narrow ? 26 : 34));
+  if (top !== gTop) { gTop = top; guideEl.style.top = top + 'px'; }
+  guideEl.classList.toggle('hide', phase === 'banner');
+  return false;
+}
+badge.addEventListener('click', e => {
+  if (e.target.closest('.nd-gx')) { tourOff = true; guide(); return; }
+  const k = currentStep();
+  if (k === 'end') { const d = document.getElementById('download'); if (d) d.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); return; }
+  if (k === 'file') { sample.classList.remove('nudge'); void sample.offsetWidth; sample.classList.add('nudge'); return; }
+  if (phase !== 'open') openNow(true);
+});
+badge.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); badge.click(); } });
+
+/* ---------- the sample file: pick it up, hand it to the pet ---------- */
+const S = { x: 0, y: 0, tx: 0, ty: 0, vx: 0, rot: 0, sc: 1, drag: false, state: 'hidden', ox: 0, oy: 0, back: false };
+const SAMPLE = { name: 'Plan.pdf', type: 'application/pdf', blob: null };
+function sampleHome() {
+  return G.narrow ? [G.W * 0.24, Math.max(G.apex + 250, G.H * 0.64)] : [G.cx - Math.min(G.W * 0.3, 340), Math.max(G.apex + 270, G.H * 0.52)];
+}
+function drawSample() { sample.style.transform = `translate3d(${S.x.toFixed(1)}px,${S.y.toFixed(1)}px,0) translate(-50%,-50%) rotate(${S.rot.toFixed(2)}deg) scale(${S.sc.toFixed(3)})`; }
+function showSample(on) {
+  if (on && S.state === 'hidden') {
+    S.state = 'rest'; [S.x, S.y] = sampleHome(); S.tx = S.x; S.ty = S.y; S.rot = 0; S.sc = 1;
+    sample.hidden = false; sample.classList.remove('enter'); void sample.offsetWidth; sample.classList.add('enter');
+    drawSample();
+  } else if (!on && S.state === 'rest' && !S.drag) { sample.hidden = true; S.state = 'hidden'; }
+}
+function onPet(p) {
+  const info = deskPet && deskPet.info();
+  if (!info || info.gone) return false;
+  const b = info.box, pad = 22;
+  if (b && p.x > b[0] - pad && p.x < b[2] + pad && p.y > b[1] - pad && p.y < b[3] + pad) return true;
+  return Math.hypot(p.x - info.x, p.y - info.y) < 48;
+}
+sample.addEventListener('pointerdown', e => {
+  if (S.state !== 'rest' && S.state !== 'back') return;
+  e.preventDefault(); e.stopPropagation();
+  sample.setPointerCapture(e.pointerId);
+  const p = local(e);
+  S.drag = true; S.state = 'held'; S.ox = p.x - S.x; S.oy = p.y - S.y; S.tx = S.x; S.ty = S.y;
+  sample.classList.add('held'); sample.classList.remove('enter', 'nudge');
+  guide(); wake();
+});
+sample.addEventListener('pointermove', e => {
+  if (!S.drag) return;
+  const p = local(e);
+  S.tx = p.x - S.ox; S.ty = p.y - S.oy;
+  const over = petOut && !going && onPet(p);
+  if (over !== overPet) { overPet = over; sample.classList.toggle('over', over); guide(); }
+  wake();
+});
+function dropSample(e) {
+  if (!S.drag) return;
+  S.drag = false; sample.classList.remove('held', 'over');
+  const p = local(e), wasOver = overPet; overPet = false;
+  if (petOut && !going && (wasOver || onPet(p))) {
+    const info = deskPet.info();
+    swallow(info.x, info.y, () => giveToPet(SAMPLE));
+  } else if (hot(p) || (phase === 'open' && insideOpen(p))) {
+    swallow(G.cx, G.apex + G.nh / 2, () => { addFile(SAMPLE.name, SAMPLE.type, null); done.file = true; if (phase !== 'open') openNow(true); guide(); });
+  } else { S.state = 'back'; [S.tx, S.ty] = sampleHome(); }
+  guide(); wake();
+}
+sample.addEventListener('pointerup', dropSample);
+sample.addEventListener('pointercancel', dropSample);
+/* the file slips into the pet (or the notch): it doesn't ride on its back, it's handed over */
+function swallow(x, y, then) {
+  S.state = 'swallow';
+  const from = sample.style.transform;
+  const to = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%) rotate(0deg) scale(.12)`;
+  const a = sample.animate([{ transform: from, opacity: 1, filter: 'blur(0)' }, { transform: to, opacity: 0, filter: 'blur(2px)' }], { duration: reduce ? 1 : 420, easing: 'cubic-bezier(.55,0,.75,.35)', fill: 'forwards' });
+  a.onfinish = () => { a.cancel(); sample.hidden = true; S.state = 'hidden'; then(); };
+}
+function stepSample(dt) {
+  if (S.state === 'hidden' || S.state === 'rest' || S.state === 'swallow') return S.state === 'swallow';
+  const px = S.x, k = 1 - Math.exp(-dt * (S.state === 'back' ? 9 : 20));
+  S.x += (S.tx - S.x) * k; S.y += (S.ty - S.y) * k;
+  S.vx = lerpN(S.vx, (S.x - px) / Math.max(dt, 1e-3), 1 - Math.exp(-dt * 12));
+  S.rot = clamp(S.vx * 0.035, -14, 14);
+  S.sc = lerpN(S.sc, S.drag ? (overPet ? 0.9 : 1.08) : 1, 1 - Math.exp(-dt * 14));
+  if (S.state === 'back' && Math.hypot(S.tx - S.x, S.ty - S.y) < 0.5 && Math.abs(S.sc - 1) < 0.01) { S.state = 'rest'; S.x = S.tx; S.y = S.ty; S.rot = 0; S.sc = 1; }
+  drawSample();
+  return true;
+}
+const lerpN = (a, b, u) => a + (b - a) * u;
+function giveToPet(file) {
+  carrying = file;
+  if (deskPet) deskPet.cheer();
+  updateDoor(); guide();
+  setTimeout(() => callHome(), reduce ? 0 : 650);
+}
+/* the pet is home: what it carried lands on the tray, and the notch shows it */
+function handOver() {
+  if (!carrying) return;
+  const f = carrying; carrying = null;
+  addFile(f.name, f.type, f.blob);
+  done.file = true;
+  if (phase !== 'open') openNow(true);
+  guide();
+}
+pickBtn.addEventListener('click', () => input.click());
+input.addEventListener('change', () => {
+  const f = input.files && input.files[0]; input.value = '';
+  if (!f) return;
+  const file = { name: f.name, type: f.type || '', blob: f };
+  if (petOut && !going) giveToPet(file); else { addFile(file.name, file.type, file.blob); done.file = true; openNow(true); guide(); }
 });
 
 /* ---------- one loop: springs, tilt, timer, pets' pointer ---------- */
@@ -622,6 +812,8 @@ function loop(now) {
   handle(tTick());
   const sec = Math.floor(remaining());
   if (sec !== lastSec) { lastSec = sec; renderTimer(); }
+  placeGuide();
+  if (stepSample(dt)) busy = true;
   if (!idle() || petOut || phase === 'open') busy = true;
   /* pets get the pointer in their own coordinates */
   const still = (now - lastMove) / 1000;
@@ -643,6 +835,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) wake
 root.debug = () => ({ phase, petOut, desk: deskPet && deskPet.info(), room: roomPet && roomPet.info(), ptr });
 mountRoom();
 renderAll();
+guide(true);
 let lastW = 0;
-new ResizeObserver(() => { const w = root.clientWidth; if (Math.abs(w - lastW) < 1) return; lastW = w; layout(); renderAll(); measure(); retarget(); wake(); }).observe(root);
+new ResizeObserver(() => { const w = root.clientWidth; if (Math.abs(w - lastW) < 1) return; lastW = w; layout(); renderAll(); measure(); retarget(); if (S.state === 'rest') { [S.x, S.y] = sampleHome(); drawSample(); } guide(!shownKey); placeGuide(); wake(); }).observe(root);
 })();

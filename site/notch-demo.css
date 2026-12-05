@@ -160,20 +160,67 @@
 .nd-ok{color:var(--break);font-weight:800}
 .nd-hint{font-size:11px;color:var(--ter);white-space:normal;line-height:1.35}
 
-/* prompt and caption */
-.nd-badge{position:absolute;left:50%;top:0;transform:translate3d(-50%,0,30px);display:flex;align-items:center;gap:9px;height:34px;padding:0 15px 0 11px;border-radius:99px;
-  background:rgba(22,22,24,.72);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);box-shadow:inset 0 0 0 1px rgba(255,255,255,.13),0 8px 24px rgba(0,0,0,.4);
-  font:500 13px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:rgba(255,255,255,.82);white-space:nowrap;transition:opacity .25s,transform .25s}
-.nd .nd-badge{cursor:pointer}
+/* the guided tour: one pill under the notch, morphing from hint to hint */
+.nd-guide{position:absolute;left:50%;top:0;transform:translate3d(-50%,0,30px);display:flex;flex-direction:column;align-items:center;gap:9px;z-index:5;transition:opacity .35s,transform .35s cubic-bezier(.32,.72,0,1)}
+.nd-guide.hide,.nd-guide.off{opacity:0;pointer-events:none;transform:translate3d(-50%,8px,30px)}
+.nd-badge{position:relative;display:flex;align-items:center;gap:9px;height:36px;padding:0 16px 0 11px;border-radius:99px;overflow:hidden;
+  background:linear-gradient(180deg,rgba(40,40,44,.78),rgba(20,20,22,.78));-webkit-backdrop-filter:blur(18px) saturate(1.6);backdrop-filter:blur(18px) saturate(1.6);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.12),inset 0 1px 0 rgba(255,255,255,.1),0 10px 30px rgba(0,0,0,.45),0 0 0 .5px rgba(0,0,0,.6);
+  font:500 13px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:rgba(255,255,255,.78);white-space:nowrap;cursor:pointer;outline:none;
+  transition:width .52s cubic-bezier(.32,.72,0,1),background .2s,box-shadow .3s}
+.nd-badge:hover{background:linear-gradient(180deg,rgba(52,52,56,.82),rgba(26,26,28,.82))}
+.nd-badge:focus-visible{box-shadow:inset 0 0 0 1px rgba(255,255,255,.12),0 0 0 2px var(--tint)}
 .nd-badge b{color:#fff;font-weight:600}
-.nd-badge:hover{background:rgba(34,34,37,.8)}
+.nd-badge .gt{display:block}
 .nd-badge .cue{position:relative;width:16px;height:16px;flex:none}
-.nd-badge .cue::before{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--focus);box-shadow:0 0 8px var(--focus)}
+.nd-badge .cue::before{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--focus);box-shadow:0 0 10px var(--focus);transition:inset .3s cubic-bezier(.34,1.56,.64,1),background .3s,box-shadow .3s}
 .nd-badge .cue::after{content:"";position:absolute;inset:0;border-radius:50%;border:1.5px solid var(--focus);animation:nd-pulse 1.8s ease-out infinite}
+.nd-badge .cue .ok{position:absolute;inset:0;display:grid;place-items:center;color:#06240f;opacity:0;transform:scale(.4);transition:opacity .2s,transform .35s cubic-bezier(.34,1.56,.64,1)}
+.nd-badge .cue .ok svg{width:10px;height:10px}
+.nd-badge.ticked .cue::before{inset:0;background:var(--break);box-shadow:0 0 14px var(--break)}
+.nd-badge.ticked .cue::after{animation:none;opacity:0}
+.nd-badge.ticked .cue .ok{opacity:1;transform:none}
 @keyframes nd-pulse{0%{transform:scale(.5);opacity:1}100%{transform:scale(1.6);opacity:0}}
-.nd-badge .arrow{width:12px;height:12px;color:var(--focus);animation:nd-nudge 1.4s ease-in-out infinite}
+.nd-badge .arrow{display:grid;width:12px;height:12px;flex:none;color:var(--focus);animation:nd-nudge 1.4s ease-in-out infinite}
+.nd-badge .arrow svg{width:12px;height:12px}
+.nd[data-step=end] .nd-badge .arrow{animation-name:nd-nudge-d}
+.nd[data-step=file] .nd-badge .arrow{animation-name:nd-nudge-x}
 @keyframes nd-nudge{50%{transform:translateY(-3px)}}
-.nd.is-open .nd-badge,.nd.is-busy .nd-badge,.nd.seen .nd-badge{opacity:0;pointer-events:none;transform:translate3d(-50%,8px,30px)}
+@keyframes nd-nudge-d{50%{transform:translateY(3px)}}
+@keyframes nd-nudge-x{50%{transform:translate(-2px,-1px) rotate(-8deg)}}
+.nd-gx{display:grid;place-items:center;width:0;height:18px;margin-left:-9px;border-radius:50%;color:rgba(255,255,255,.5);opacity:0;overflow:hidden;transition:width .3s cubic-bezier(.32,.72,0,1),margin .3s,opacity .2s}
+.nd-gx svg{width:9px;height:9px}
+.nd-badge:hover .nd-gx{width:18px;margin-left:0;opacity:1}
+.nd-gx:hover{color:#fff;background:rgba(255,255,255,.12)}
+.nd-dots{display:flex;gap:5px;padding:4px 6px}
+.nd-dots i{width:5px;height:5px;border-radius:3px;background:rgba(255,255,255,.18);transition:width .45s cubic-bezier(.32,.72,0,1),background .3s}
+.nd-dots i.d{background:rgba(255,255,255,.45)}
+.nd-dots i.on{width:16px;background:var(--focus)}
+.nd-pick{font:500 12px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:rgba(255,255,255,.7);text-decoration:underline;text-underline-offset:3px;padding:4px 8px}
+/* the control a hint points at glows */
+@keyframes nd-spot{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--focus) 70%,transparent)}70%,100%{box-shadow:0 0 0 9px transparent}}
+.nd[data-step=out] .nd-door,.nd[data-step=focus] .nd-cb[data-act=play],.nd[data-step=brk] .nd-cb[data-act=skip],.nd[data-step=pets] .nd-gear,.nd[data-step=pets] [data-seg=pet]{animation:nd-spot 1.6s ease-out infinite}
+.nd[data-step=pets] [data-seg=pet]{border-radius:9px}
+.nd[data-step=pets] .nd-gear{border-radius:50%}
+/* the sample file on the desktop: Finder-style icon and label */
+.nd-sample{position:absolute;left:0;top:0;z-index:6;display:grid;justify-items:center;gap:7px;width:96px;touch-action:none;cursor:grab;will-change:transform}
+.nd-sample.held{cursor:grabbing}
+.nd-sample .doc{position:relative;width:52px;height:66px;display:block;animation:nd-float 3.4s ease-in-out infinite;transition:filter .3s,transform .3s cubic-bezier(.34,1.56,.64,1)}
+.nd-sample .doc::before{content:"";position:absolute;inset:0;background:linear-gradient(160deg,#fff,#eceef2 70%,#e2e4ea);clip-path:polygon(0 0,70% 0,100% 22%,100% 100%,0 100%);border-radius:3px}
+.nd-sample .doc::after{content:"";position:absolute;right:0;top:0;width:30%;height:22%;background:linear-gradient(225deg,transparent 50%,#cfd2da 50%,#f4f5f8);border-bottom-left-radius:3px}
+.nd-sample .doc{filter:drop-shadow(0 6px 10px rgba(0,0,0,.45)) drop-shadow(0 1px 1px rgba(0,0,0,.3))}
+.nd-sample .doc i{position:absolute;left:50%;bottom:11px;transform:translateX(-50%);padding:2px 5px;border-radius:3px;background:#ec4f3d;color:#fff;font:800 8.5px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:.04em;font-style:normal;z-index:1}
+.nd-sample .doc i::before{content:"";position:absolute;left:-12px;right:-12px;bottom:calc(100% + 6px);height:16px;background:repeating-linear-gradient(#c9ccd4 0 1.5px,transparent 1.5px 4px)}
+.nd-sample .nm{padding:2px 7px;border-radius:5px;font:500 11.5px/1.25 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.8)}
+.nd-sample.held .doc{animation:none;filter:drop-shadow(0 18px 22px rgba(0,0,0,.5)) drop-shadow(0 2px 3px rgba(0,0,0,.35))}
+.nd-sample.held .nm{background:#0a64d8;text-shadow:none}
+.nd-sample.over .doc{filter:drop-shadow(0 0 14px color-mix(in srgb,var(--focus) 70%,transparent)) drop-shadow(0 10px 14px rgba(0,0,0,.45))}
+.nd-sample.enter .doc{animation:nd-pop .9s cubic-bezier(.34,1.4,.64,1) both,nd-float 3.4s ease-in-out .9s infinite}
+.nd-sample.enter .nm{animation:nd-fade .6s .35s both}
+.nd-sample.nudge .doc{animation:nd-wiggle .6s cubic-bezier(.36,.07,.19,.97)}
+@keyframes nd-float{50%{transform:translateY(-5px)}}
+@keyframes nd-pop{0%{opacity:0;transform:translateY(26px) scale(.45);filter:blur(10px)}60%{opacity:1;filter:blur(0) drop-shadow(0 6px 10px rgba(0,0,0,.45))}100%{transform:none}}
+@keyframes nd-wiggle{20%{transform:rotate(-9deg)}40%{transform:rotate(7deg)}60%{transform:rotate(-5deg)}80%{transform:rotate(3deg)}}
 .nd-halo{position:absolute;left:50%;top:0;width:var(--nw);height:var(--nh);transform:translate3d(-50%,0,11px);border-radius:0 0 14px 14px;pointer-events:none;box-shadow:0 6px 22px 2px rgba(255,159,10,.0);animation:nd-halo 2.6s ease-in-out infinite}
 @keyframes nd-halo{50%{box-shadow:0 6px 22px 2px rgba(255,159,10,.35)}}
 .nd.seen .nd-halo,.nd.is-open .nd-halo,.nd.is-busy .nd-halo{display:none}
@@ -193,6 +240,9 @@
 .nd.narrow .nd-cols{grid-template-columns:1fr}
 .nd.narrow .nd-cols>div+div{margin-top:8px}
 .nd.narrow .nd-cb{width:38px;height:38px}
-.nd.narrow .nd-badge{font-size:12px;height:32px;padding:0 13px 0 9px}
+.nd.narrow .nd-badge{font-size:12px;height:34px;padding:0 13px 0 9px}
+.nd.narrow .nd-sample{width:84px}
 
 @media (prefers-reduced-motion:reduce){.nd *{animation:none!important}.nd-panel{transition:opacity .15s!important}}
+.nd.narrow .nd-badge{white-space:normal;height:auto;min-height:34px;padding:8px 13px 8px 9px;max-width:calc(100vw - 28px);line-height:1.3}
+.nd-guide{width:max-content;max-width:calc(100vw - 28px)}
