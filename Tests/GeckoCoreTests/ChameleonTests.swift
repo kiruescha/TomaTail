@@ -90,6 +90,32 @@ final class ChameleonTests: XCTestCase {
         XCTAssertNil(pet.adaptedTo, "followed a colour that never held still")
     }
 
+    /// Kirill: it changed colour too often (looked buggy). Backgrounds that
+    /// each hold for a couple of seconds, and ones that differ only a little,
+    /// give at most one change every few seconds.
+    func testChangesColourCalmlyNotEveryFewSeconds() {
+        let pet = makePet()
+        let colours = [RGBA(0.2, 0.45, 0.85), RGBA(0.95, 0.58, 0.28), RGBA(0.15, 0.16, 0.18), RGBA(0.93, 0.93, 0.91)]
+        var changes: [Double] = []
+        var last = pet.adaptedTo
+        var t = 0.0
+        while t < 40 {
+            // A new, clearly different background every 1.8 s.
+            let bg = colours[Int(t / 1.8) % colours.count]
+            pet.update(dt: dt, context: PetContext(displays: world.areas, background: bg))
+            if pet.adaptedTo != last { changes.append(t); last = pet.adaptedTo }
+            t += dt
+        }
+        XCTAssertGreaterThan(changes.count, 2, "it still follows what it sits on")
+        for (a, b) in zip(changes, changes.dropFirst()) { XCTAssertGreaterThanOrEqual(b - a, 4.9) }
+        // A slightly different shade doesn't count as a new background.
+        let calm = makePet(seed: 2)
+        run(calm, seconds: 3, background: RGBA(0.5, 0.5, 0.5))
+        let before = calm.adaptedTo
+        run(calm, seconds: 8, background: RGBA(0.53, 0.52, 0.5))
+        XCTAssertEqual(calm.adaptedTo, before)
+    }
+
     // MARK: Body language
 
     func testSlowerThanTheGecko() {

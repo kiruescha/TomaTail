@@ -24,10 +24,14 @@ public final class ChameleonPet: SimulatedPet {
         /// Seconds the colour wave takes from head to tail tip.
         public var waveDuration = (1.5, 3.0)
         /// A new background must hold this long before the colour changes (s).
-        public var settleTime = 0.35
-        public var settleTimeMoving = 0.9
-        /// Smallest OKLab change of background worth a colour change.
-        public var minChange = 0.035
+        public var settleTime = 1.0
+        public var settleTimeMoving = 1.6
+        /// Smallest OKLab change of background worth a colour change (a
+        /// clear difference, not a shade or a passing shadow).
+        public var minChange = 0.08
+        /// At least this long from one colour change to the next (s), so it
+        /// never flickers from one colour to another.
+        public var minHold = 5.0
         /// How far the tongue reaches, in body lengths.
         public var tongueReach = 2.8
         /// Seconds between flies while it rests (one turns up, buzzes, gets caught).
@@ -57,6 +61,7 @@ public final class ChameleonPet: SimulatedPet {
     private var candidate: OKLab?
     private var candidateTime = 0.0
     private var wave: (from: ChameleonPalette, start: Double, duration: Double)?
+    private var lastChange = -1e9
     private var blend = ChameleonColour.tuning.blend
     private var stress = 0.0
     private var stressHold = 0.0
@@ -213,7 +218,8 @@ public final class ChameleonPet: SimulatedPet {
                 candidateTime = 0
             }
             let moving = simulation.locomotion.speed > 0.1 * simulation.settings.length
-            if let c = candidate, candidateTime >= (moving ? tuning.settleTimeMoving : tuning.settleTime),
+            let rested = wave == nil && time - lastChange >= tuning.minHold
+            if rested, let c = candidate, candidateTime >= (moving ? tuning.settleTimeMoving : tuning.settleTime),
                adaptedTo.map({ OKLab($0).distance(to: c) > tuning.minChange }) ?? true {
                 adapt(to: c.rgba)
             }
@@ -243,6 +249,7 @@ public final class ChameleonPet: SimulatedPet {
         let showing = wave != nil && look.waveFront < 0.5 ? look.previous : look.palette
         adaptedTo = colour
         candidate = colour.map(OKLab.init)
+        lastChange = time
         if instantly {
             wave = nil
             look.palette = ChameleonColour.palette(background: colour, blend: blend, stress: stress, pale: pale)
