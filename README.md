@@ -2,38 +2,40 @@
 
 <h1 align="center">Tomatail</h1>
 
-A little pet for your Mac that lives in the notch. It walks around your desktop, climbs on your windows, watches your mouse pointer, keeps your Pomodoro timer and holds on to files for you.
+<p align="center">A little pet for your Mac that lives in the notch.<br>It walks around your desktop, keeps your Pomodoro timer and holds on to files for you.</p>
 
-![The notch opened during a focus session, with the gecko asleep at home](docs/screenshots/notch-focus.jpg)
+<p align="center"><a href="../../releases/latest"><b>Download</b></a> · <a href="https://tomatail.app">tomatail.app</a></p>
 
-## What it does
+![The notch opened during a focus session: the gecko sleeps at home while the timer runs](docs/screenshots/notch-focus.jpg)
 
-### Your pet
+## Your pet
 
-Pick a **gecko** or a **chameleon**. Your pet wanders around the desktop, looks around, naps and stretches. It never gets in the way of your clicks.
+Pick a **gecko** or a **chameleon**. Your pet wanders around the desktop, looks around, naps and stretches, and it never gets in the way of your clicks. More pets are on the way.
+
+![The gecko walking across the desktop](docs/screenshots/desktop-gecko.jpg)
 
 - **It notices your pointer.** It freezes, creeps closer and watches it. Hold the pointer still and it pounces. The chameleon catches it with its tongue instead. Flick the mouse fast and the pet runs off.
 - **It lives on your windows.** It climbs onto them and rides along when you drag them. Shake a window hard and it falls off. It also hides behind windows and peeks out.
 - **It follows you to other desktops.** Swipe to another Space and it walks in from the side.
 - **The chameleon blends in.** It slowly takes on the colour of whatever it sits on.
 
-![The chameleon on blue, orange and green backgrounds](docs/screenshots/chameleon-colours.png)
-
-### A home in the notch
+## A home in the notch
 
 Move the pointer to the notch and it opens. If you leave your pet alone for a while, it goes home on its own; you choose how long, or never. Tap its room to call it home or let it out. On Macs without a notch, the same panel sits at the top of the screen.
 
-### Pomodoro timer
+## Pomodoro timer
 
-Start a focus session right from the notch: 25/5, 50/10 or 15/3 minutes, with a long break after a few rounds. While you work, the pet sleeps at home and peeks out in the last minute. On your break it comes out to play. The notch shows the time left, and a sound plays when a phase ends.
+Start a focus session right from the notch: 25/5, 50/10 or 15/3 minutes, with a long break after a few rounds. While you work, your pet sleeps at home and peeks out in the last minute. On your break it wakes up and comes out to play. The notch shows the time left, and a sound plays when a phase ends.
 
-### File tray
+![A break in the notch: the chameleon is awake and the timer ring is green](docs/screenshots/notch-break.jpg)
 
-Drop files or pictures on your pet, or into the notch, and it holds on to them. Drag them back out whenever you need them. They stay on a little shelf in the notch. Hold ⌥ while dragging one out to take it off the shelf too.
+## File tray
 
-![Files kept on the shelf in the notch](docs/screenshots/notch-tray.jpg)
+Drop files or pictures on your pet and it holds on to them. Drag them back out whenever you need them. Hold ⌥ while dragging one out to take it out of the tray too.
 
-### Settings and languages
+![Four files held by the gecko, shown in the tray above it](docs/screenshots/file-tray.jpg)
+
+## Settings and languages
 
 All settings live in the notch, in three tabs: Pet, Timer and Tray. The app speaks English, German and Russian.
 

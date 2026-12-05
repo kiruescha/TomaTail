@@ -11,7 +11,7 @@ This covers all of Tomatail's artwork: the app icon, the character drawings and 
 - `Icon/AppIcon-1024.png`
 - `Icon/AppIcon.icns`
 - `Icon/source/` (including `Icon/source/chameleon-original.png`)
-- `docs/screenshots/` (`chameleon-colours.png`, `notch-focus.jpg`, `notch-tray.jpg`)
+- `docs/screenshots/` (every screenshot in it)
 - on the `website` branch: `site/favicon.png`, `site/favicon.svg`, `site/apple-touch-icon.png`, `site/icon-128.png`, `site/icon-192.png`, `site/icon-512.png`, `site/og.png` and the videos in `site/media/`
 - any image or media file added to the repository later, unless it says otherwise
 
