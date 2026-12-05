@@ -24,17 +24,36 @@ final class HomeCoordinatorTests: XCTestCase {
     func testTimerSendsItHomeAndOut() {
         var h = HomeCoordinator()
         XCTAssertEqual(h.timer([.started(.focus)], phase: .focus, running: true, trip: .none), .goHome)
-        // Hovering the notch in focus doesn't let it out; tapping it does.
+        // Hovering the notch in focus doesn't let it out; the door button does.
         XCTAssertNil(h.notchOpened(trip: .home))
-        XCTAssertEqual(h.tappedInRoom(trip: .home), .comeOut)
-        XCTAssertEqual(h.tappedInRoom(trip: .none), .goHome)
-        XCTAssertNil(h.tappedInRoom(trip: .entering))
+        XCTAssertEqual(h.doorButton(trip: .home), .comeOut)
+        XCTAssertEqual(h.doorButton(trip: .none), .goHome)
+        XCTAssertNil(h.doorButton(trip: .entering))
         XCTAssertEqual(h.timer([.finished(.focus), .started(.shortBreak)], phase: .shortBreak, running: true, trip: .home), .comeOut)
         // A break is its time out: no going home on the idle timer.
         for _ in 0..<2000 { XCTAssertNil(h.update(dt: 1, trip: .none, attention: false)) }
         XCTAssertEqual(h.timer([.finished(.shortBreak)], phase: .focus, running: false, trip: .none), .goHome)
-        // Not running: hovering brings it out.
-        XCTAssertEqual(h.notchOpened(trip: .home), .comeOut)
+        // Not running: hovering still only opens the panel.
+        XCTAssertNil(h.notchOpened(trip: .home))
+    }
+
+    /// Kirill's bug: hovering the notch let the pet out at once. Opening the
+    /// panel (hover or click) must never release it, in any timer state or
+    /// part of a trip; only the Let Out button does.
+    func testHoveringTheNotchNeverLetsThePetOut() {
+        var h = HomeCoordinator()
+        let trips: [HomeTrip] = [.home, .toDoor, .entering, .leaving, .peeking, .none]
+        let timers: [([PomodoroEvent], PomodoroPhase, Bool)] = [
+            ([], .focus, false), ([.started(.focus)], .focus, true),
+            ([.started(.shortBreak)], .shortBreak, true), ([.stopped], .longBreak, false),
+        ]
+        for (events, phase, running) in timers {
+            _ = h.timer(events, phase: phase, running: running, trip: .home)
+            for trip in trips {
+                XCTAssertNil(h.notchOpened(trip: trip), "hover released it: \(trip), \(phase), running \(running)")
+            }
+            XCTAssertEqual(h.doorButton(trip: .home), .comeOut, "Let Out must still work (\(phase))")
+        }
     }
 
     func testShortVisitDuringFocus() {

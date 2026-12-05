@@ -71,9 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         clock.onFrame = { [weak self] dt in self?.frame(dt) }
         notch.start()
-        notch.onOpen = { [weak self] in self?.notchOpened() }
         notch.onTimer = { [weak self] events in self?.timerChanged(events) }
-        notch.model.onRoomTap = { [weak self] in self?.roomTapped() }
+        notch.model.onDoorButton = { [weak self] in self?.doorButtonPressed() }
         // The tray and the notch: the shelf in the room, drops on the notch.
         notch.isContentDrag = { [weak self] in self?.tray.isDraggingContent ?? false }
         tray.onDragChange = { [weak self] dragging in self?.notch.contentDragChanged(dragging) }
@@ -336,12 +335,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let cmd = home.update(dt: dt, trip: pet.homeTrip, attention: near || trayBusy) { send(cmd) }
     }
 
-    private func notchOpened() {
-        if let cmd = home.notchOpened(trip: pet.homeTrip) { send(cmd) }
-    }
-
-    private func roomTapped() {
-        if let cmd = home.tappedInRoom(trip: pet.homeTrip) { send(cmd) }
+    /// Opening the notch (hover or click) only shows the room: the pet stays
+    /// home until the door button is pressed (`HomeCoordinator.notchOpened`).
+    private func doorButtonPressed() {
+        if let cmd = home.doorButton(trip: pet.homeTrip) { send(cmd) }
     }
 
     /// A pomodoro just finished: the pet comes out with a happy lap.

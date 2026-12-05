@@ -146,6 +146,8 @@ struct PetRoomView: View {
     var dropTargeted = false
     var dragItem: (UUID) -> NSItemProvider? = { _ in nil }
     var onRemove: (UUID) -> Void = { _ in }
+    /// The door button: lets the pet out, or calls it home.
+    var onDoor: () -> Void = {}
 
     var body: some View {
         ZStack {
@@ -200,7 +202,8 @@ struct PetRoomView: View {
                 .id(caption.text)
             }
             DoorButton(isOut: room.isOut || room.trip == .leaving, busy: [.toDoor, .entering].contains(room.trip),
-                       name: room.name, tint: tint)
+                       name: room.name, tint: tint, action: onDoor)
+                .help(room.isOut ? PetText.clickToCallHome(room.active) : PetText.clickToLetOut(room.active))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .padding(7)
         }
@@ -215,8 +218,6 @@ struct PetRoomView: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: shelf.count)
         .animation(.easeOut(duration: 0.15), value: dropTargeted)
         .animation(.easeInOut(duration: 0.2), value: room.trip)
-        .contentShape(Rectangle())
-        .help(room.isOut ? PetText.clickToCallHome(room.active) : PetText.clickToLetOut(room.active))
     }
 
     private var caption: (symbol: String, text: String)? {
@@ -234,14 +235,22 @@ struct PetRoomView: View {
 }
 
 /// The little button in the room's corner: call the pet home, or let it out.
+/// Pressing it is the only way the open notch lets the pet out.
 private struct DoorButton: View {
     let isOut: Bool
     let busy: Bool
     let name: String
     let tint: Color
+    let action: () -> Void
     @State private var hover = false
 
     var body: some View {
+        Button(action: action) { label }
+            .buttonStyle(.plain)
+            .disabled(busy)
+    }
+
+    private var label: some View {
         HStack(spacing: 4) {
             Image(systemName: isOut ? "house.fill" : "arrow.up.forward")
                 .font(.system(size: 9.5, weight: .bold))
@@ -255,6 +264,7 @@ private struct DoorButton: View {
         .padding(.horizontal, hover ? 8 : 6).frame(height: 20)
         .background(Capsule().fill(hover ? tint.opacity(0.3) : Color.black.opacity(0.45)))
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+        .contentShape(Capsule())
         .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { hover = h } }
     }
 }

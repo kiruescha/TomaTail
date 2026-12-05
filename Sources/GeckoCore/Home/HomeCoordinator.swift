@@ -7,10 +7,11 @@ import Foundation
 /// - Out on the desktop, it goes home by itself after `homeDelay` without
 ///   any attention (the pointer near it, a file dragged, the tray used).
 ///   Never during a break: a break is its time out.
-/// - Hovering the notch brings it out, except during focus.
+/// - Hovering (or clicking) the notch only opens the panel: the pet stays
+///   home until the room's Let Out button is pressed.
 /// - Focus starts: it goes home and gets on with its own things inside.
 ///   A break starts: it comes out. The break ends (or focus starts): home.
-/// - Tapping it in the notch's room brings it out, even during focus.
+/// - The room's door button lets it out (even during focus) or calls it home.
 public struct HomeCoordinator: Sendable {
     public enum Command: Equatable, Sendable {
         case goHome
@@ -47,15 +48,14 @@ public struct HomeCoordinator: Sendable {
         return .goHome
     }
 
-    /// The notch opened under the pointer.
-    public func notchOpened(trip: HomeTrip) -> Command? {
-        guard !inFocus, trip == .home || trip == .entering || trip == .toDoor else { return nil }
-        return .comeOut
-    }
+    /// The notch opened (the pointer rested on it, or it was clicked). Never
+    /// lets the pet out: opening the panel only shows the room, and the pet
+    /// comes out when the Let Out button is pressed (`doorButton`).
+    public func notchOpened(trip: HomeTrip) -> Command? { nil }
 
-    /// The pet's room in the notch was tapped: out on the desktop, it is
-    /// called home; at home, it is let out.
-    public func tappedInRoom(trip: HomeTrip) -> Command? {
+    /// The door button in the notch's room was pressed: out on the desktop,
+    /// it is called home; at home, it is let out.
+    public func doorButton(trip: HomeTrip) -> Command? {
         switch trip {
         case .home: .comeOut
         case .none, .leaving: .goHome
