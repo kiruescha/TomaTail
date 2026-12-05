@@ -89,6 +89,10 @@ public final class GeckoSimulation {
     public var gaitOverride: GaitMode?
     /// Cursor interaction on/off (the "Follow Cursor" menu item).
     public var followsCursor = true
+    /// Scales how quickly it speeds up and brakes (1: a lizard's quick darts;
+    /// a dog eases in and out of a walk), and the fastest it turns (rad/s).
+    public var accelFactor = 1.0
+    public var maxTurn = Double.infinity
     /// Species tweak (the chameleon): a pounce ends in a tongue shot, not a lunge.
     public var tongueInsteadOfLunge: Bool {
         get { behaviour.tongueInsteadOfLunge }
@@ -562,7 +566,8 @@ public final class GeckoSimulation {
         } else {
             arrived = locomotion.update(dt: dt, target: behaviour.target, cruiseSpeed: behaviour.cruiseSpeed, length: L,
                                         face: behaviour.face, waveGain: behaviour.waveGain,
-                                        maxTurnRate: behaviour.maxTurnRate, accelScale: behaviour.accelScale)
+                                        maxTurnRate: min(behaviour.maxTurnRate, maxTurn),
+                                        accelScale: behaviour.accelScale * accelFactor)
         }
         behaviour.update(dt: dt, context: context(), rng: &rng)
         if behaviour.state != lastState { stateChanged() }

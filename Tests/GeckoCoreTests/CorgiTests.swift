@@ -113,11 +113,11 @@ final class CorgiTests: XCTestCase {
     func testRumpWigglesAtAWalkAndHardlyAtAGallop() {
         func sideSwing(pace: Double, run runIt: Bool) -> Double {
             let c = corgi()
-            let far = c.simulation.locomotion.position + Vec2.fromAngle(0.4) * 520
+            let far = c.simulation.locomotion.position + Vec2.fromAngle(0.4) * 690
             c.goTo(far, pace: pace, run: runIt)
-            run(c, 1.2)
+            run(c, 1.6)  // up to speed (he eases into it), not yet slowing down
             var sides: [Double] = []
-            for _ in 0..<90 {
+            for _ in 0..<60 {
                 run(c, 1.0 / 60)
                 let p = c.mammalPose
                 let neck = p.frame(at: 0.2).point, mid = p.frame(at: 0.5).point, rump = p.frame(at: 1).point
@@ -183,22 +183,53 @@ final class CorgiTests: XCTestCase {
         XCTAssertEqual(c.posture.to, .sploot, "lies flat to cool down after")
     }
 
-    func testHerdsAPointerThatMovesAboutNearHim() {
-        let c = corgi(seed: 11)
-        c.needs.energy = 0.9
-        c.needs.boredom = 0.7
-        let centre = c.simulation.locomotion.position + Vec2(150, 0)
-        var herded = false
-        run(c, 20, cursor: circling(centre, radius: 120)) { herded = herded || c.activityNow == .herd; return herded }
-        XCTAssertTrue(herded, "a moving pointer nearby gets herded")
-        // Circling it, not sitting on it.
-        var near = 0, frames = 0
-        run(c, 6, cursor: { t in self.circling(centre, radius: 120)(t + 20) }) {
-            frames += 1
-            if c.head.distance(to: centre) < 40 { near += 1 }
-            return c.activityNow != .herd
+    /// Kirill: he must not follow the pointer all over the screen.
+    func testDoesNotChaseThePointerAcrossTheScreen() {
+        for seed: UInt64 in [3, 11, 21] {
+            let c = corgi(seed: seed)
+            c.needs.energy = 0.95
+            c.needs.boredom = 0.9
+            let L = c.simulation.settings.length
+            // A pointer sweeping back and forth across the whole screen.
+            var near = 0, frames = 0
+            run(c, 120, cursor: { t in
+                let p = Vec2(700 + 600 * sin(t * 0.5), 450 + 380 * sin(t * 0.37))
+                return CursorInput(position: p, velocity: Vec2(300 * cos(t * 0.5), 140 * cos(t * 0.37)), stillTime: 0)
+            }) {
+                frames += 1
+                let t = Double(frames) / 60
+                let p = Vec2(700 + 600 * sin(t * 0.5), 450 + 380 * sin(t * 0.37))
+                if c.head.distance(to: p) < 2 * L { near += 1 }
+                return false
+            }
+            XCTAssertLessThan(Double(near) / Double(frames), 0.1, "seed \(seed): he keeps to himself")
         }
-        XCTAssertLessThan(Double(near), 0.3 * Double(max(frames, 1)))
+    }
+
+    /// Smooth, not clunky: few stops, eased speed changes, curved turns,
+    /// and not a new activity every few seconds.
+    func testMovesSmoothly() {
+        let c = corgi(seed: 5)
+        let L = c.simulation.settings.length
+        var lastSpeed = 0.0, jerks = 0, stops = 0, moving = false, switches = 0
+        var last = c.activityNow
+        let seconds = 180.0
+        var lastDir = c.bodyDirection, sharpTurns = 0
+        run(c, seconds) {
+            let sp = c.simulation.locomotion.speed
+            if abs(sp - lastSpeed) > 0.12 * L { jerks += 1 }  // (the last creep to a halt is fine)
+            if moving, sp < 0.05 * L { stops += 1 }
+            moving = sp > 0.05 * L
+            lastSpeed = sp
+            if abs(lastDir.signedAngle(to: c.bodyDirection)) * 60 > 2.6 { sharpTurns += 1 }
+            lastDir = c.bodyDirection
+            if c.activityNow != last { switches += 1; last = c.activityNow }
+            return false
+        }
+        XCTAssertEqual(jerks, 0, "speed eases in and out")
+        XCTAssertLessThan(Double(stops) / (seconds / 60), 6, "few stops a minute")
+        XCTAssertLessThan(Double(switches) / (seconds / 60), 6, "not restless")
+        XCTAssertLessThan(sharpTurns, 10, "turns in curves")
     }
 
     func testBodyAndHeadStayWithinLimitsWhileThePointerDartsAround() {

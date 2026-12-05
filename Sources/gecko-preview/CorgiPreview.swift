@@ -6,12 +6,14 @@ import GeckoRender
 // gecko-preview [output-dir] --corgi [--rig <mesh dir>]
 //   Leo, the painted corgi (Art/PaintedPets/leo/mesh, or --rig):
 //   sheet.png           – walking (waddle phases), play bow, zoomies,
-//                         lying down (halfway), frog rest, sitting, curled
-//                         up, asleep, lapping
+//                         lying down (halfway), frog rest, asleep, lapping
+//   room-sheet.png      – the notch room at its real size, every 8 s of a
+//                         few minutes of his life there
 //   <clip>/NNNN.png     – 30 fps frames: walk, zoomies, lie-down (down and
-//                         up again), herding (a pointer circling near him),
-//                         watching (the pointer stops: he sits, tilts his
-//                         head), den-rest, lap, sleep, curl
+//                         up again), pointer-near (a pointer moving about
+//                         near him: he glances, he doesn't chase), watching
+//                         (the pointer stops close by), den-rest, lap, sleep,
+//                         room (3 minutes in the room at 6x speed)
 //                         (ffmpeg -framerate 30 -i <clip>/%04d.png …)
 //   prints the paint time per frame
 
@@ -97,10 +99,6 @@ func renderCorgiPreviews(to dir: URL) {
     shots.append(("lying down", rester.layers[0], denColour))
     run(rester, 1.6)
     shots.append(("frog rest", rester.layers[0], denColour))
-    let curler = denCorgi(8)
-    curler.curlUpNow()
-    run(curler, 1)
-    shots.append(("curled up", curler.layers[0], denColour))
     let sleeper = denCorgi(9)
     sleeper.sleepNow()
     run(sleeper, 3)
@@ -134,7 +132,7 @@ func renderCorgiPreviews(to dir: URL) {
 
     // Clips at 30 fps.
     func clip(_ name: String, seconds: Double, pet: CorgiPet, background: RGBA, view: Rect? = nil, scale: Double = 3,
-              script: (Int, CorgiPet) -> Void = { _, _ in }) {
+              speed: Double = 1, script: (Int, CorgiPet) -> Void = { _, _ in }) {
         let frames = dir.appendingPathComponent(name, isDirectory: true)
         try? FileManager.default.removeItem(at: frames)
         try? FileManager.default.createDirectory(at: frames, withIntermediateDirectories: true)
@@ -143,7 +141,7 @@ func renderCorgiPreviews(to dir: URL) {
         let total = Int(seconds * 30)
         for f in 0..<total {
             script(f, pet)
-            run(pet, 1.0 / 30)
+            run(pet, speed / 30)
             guard let l = pet.layers.first else { continue }
             let area: Rect
             if let view { area = view } else {
@@ -198,7 +196,7 @@ func renderCorgiPreviews(to dir: URL) {
         }
         return CursorInput(position: hc + Vec2(150 * cos(19.8), 110 * sin(19.8)), stillTime: u - 9)
     }
-    clip("herding", seconds: 15, pet: herder, background: desk, view: Rect(x: hc.x - 330, y: hc.y - 230, width: 660, height: 460),
+    clip("pointer-near", seconds: 15, pet: herder, background: desk, view: Rect(x: hc.x - 330, y: hc.y - 230, width: 660, height: 460),
          scale: 1.6)
     let watcher = desktopCorgi(43)
     watcher.followsCursor = true
@@ -224,9 +222,6 @@ func renderCorgiPreviews(to dir: URL) {
         if f == 0 { p.sleepNow() }
         if p.activityNow != .nap { p.sleepNow() }
     }
-    clip("curl", seconds: 6, pet: denCorgi(31), background: denColour, view: denArea) { f, p in
-        if f == 0 { p.napCurledNow() }
-    }
 
     // Paint cost alone into a pet-sized layer at 2x (what the app does).
     let pet = desktopCorgi(31)
@@ -246,4 +241,33 @@ func renderCorgiPreviews(to dir: URL) {
         pet.layers[0].paint(CGCanvas(context: ctx))
     }
     print(String(format: "step + paint: %.2f ms per frame (layer %dx%d px)", Date().timeIntervalSince(t0) / Double(n) * 1000, w, h))
+
+    // His life in the notch room, at the size the room is drawn (a few
+    // minutes): a clip at 6x speed and a sheet of stills.
+    clip("room", seconds: 30, pet: denCorgi(33, water: 0.7), background: denColour, view: denArea, scale: 2 * roomScale * 2,
+         speed: 6)
+    let roomPet = denCorgi(35, water: 0.7)
+    var stills: [PetLayer] = []
+    for _ in 0..<24 {
+        run(roomPet, 8)
+        stills.append(roomPet.layers[0])
+    }
+    let rw = denArea.width, rh = denArea.height, rc = 6
+    let sheetArea = Rect(x: 0, y: 0, width: Double(rc) * (rw + 12), height: Double(stills.count / rc) * (rh + 12))
+    if let img = ImageExport.render(area: sheetArea, scale: 2 * roomScale, background: RGBA(0.1, 0.1, 0.1), draw: { canvas in
+        let c = canvas as! CGCanvas
+        for (i, l) in stills.enumerated() {
+            let o = Vec2(Double(i % rc) * (rw + 12) + 6, Double(stills.count / rc - 1 - i / rc) * (rh + 12) + 6)
+            c.context.saveGState()
+            c.context.translateBy(x: o.x, y: o.y)
+            c.context.setFillColor(denColour.cgColor)
+            c.context.fill(CGRect(x: 0, y: 0, width: rw, height: rh))
+            c.context.clip(to: CGRect(x: 0, y: 0, width: rw, height: rh))  // cropped as in the notch
+            l.paint(c)
+            c.context.restoreGState()
+        }
+    }) {
+        ImageExport.writePNG(img, to: dir.appendingPathComponent("room-sheet.png"))
+        print("wrote room-sheet.png (every 8 s)")
+    }
 }
