@@ -6,8 +6,9 @@ import Foundation
 /// curiosity, and heat after running), not from dice alone:
 /// - sniffing walks, a few body lengths at a time, stopping to put his nose
 ///   down and sweep it about;
-/// - standing and looking around; sitting to watch you when the pointer
-///   stops nearby, with a puzzled head tilt now and then;
+/// - standing and looking around; when the pointer stops nearby he stands
+///   and watches it, turning only his head (or his whole body, if it is far
+///   round to the side) — his body keeps its full length;
 /// - herding: a pointer that moves about near him gets circled at a trot,
 ///   with the odd quick dash at it (a nip at its heels) — for a while, then
 ///   he has had enough;
@@ -24,7 +25,7 @@ import Foundation
 /// His body: a short-legged waddle, the rump swinging with each step at a
 /// walk and steadier at a trot or a gallop; real breathing (slower asleep,
 /// a pant after a run); the head turning within the neck's reach. Standing,
-/// sitting, lying and curling up are movements (`CorgiPosture`); while he is
+/// lying and curling up are movements (`CorgiPosture`); while he is
 /// down he stays put, and he gets up before he goes anywhere.
 ///
 /// It runs on `GeckoSimulation` for walking about, windows and trips home,
@@ -145,8 +146,6 @@ public final class CorgiPet: SimulatedPet {
     private var followCooldown = 10.0
     private var zoomCooldown: Double
     private var zoomLap = false
-    private var watchSeated = false
-    private var watchMisaligned = 0.0
     private var napCurled = false
     private var turnCooldown = 0.0
     private var settleTurns: [Vec2] = []
@@ -156,8 +155,6 @@ public final class CorgiPet: SimulatedPet {
     private var pointerInput: CursorInput?
     private var pointerWasMoving = false
     private var attendPoint: Vec2?
-    private var tiltTime = 0.0
-    private var tiltSide = 1.0
 
     // Body.
     private var stepPhase = 0.0
@@ -264,7 +261,7 @@ public final class CorgiPet: SimulatedPet {
         let moving = simulation.locomotion.speed > 0.02 * simulation.settings.length
         let shaping = !posture.isSettled(in: posture.to) || abs(posture.shape.restFront - posture.shape.restRear) > 0.01
         if moving || shaping || goal != nil || zooming || errand != .none || twitchLeft > 0 || bow > 0.01
-            || stretchTime != nil || shakeTime != nil || tiltTime > 0 || abs(headAngle - headWant) > 0.015
+            || stretchTime != nil || shakeTime != nil || abs(headAngle - headWant) > 0.015
             || den?.toyVelocity.length ?? 0 > 0.5 {
             return .active
         }
@@ -306,7 +303,7 @@ public final class CorgiPet: SimulatedPet {
         case .herd: return nipping ? "herding (nip)" : "herding"
         case .sniff: return sniffStop > 0 ? "sniffing" : "sniffing walk"
         case .nap: return napCurled ? "nap (curled)" : "nap"
-        case .watch: return watchSeated ? "sitting, watching" : "watching"
+        case .watch: return "watching"
         case .trip: return simulation.state.rawValue
         default: return activityNow.rawValue
         }
@@ -419,12 +416,6 @@ public final class CorgiPet: SimulatedPet {
         }
         pointer = pointer.map { GMath.damp($0, c.position, rate: 4, dt: dt) } ?? c.position
         pointerInput = c
-        // The pointer stopping after moving about: sometimes a puzzled tilt.
-        if pointerWasMoving, !c.isMoving, [.watch, .idle].contains(activityNow), tiltTime <= 0,
-           pointer!.distance(to: head) < 6 * simulation.settings.length, rng.chance(0.45) {
-            tiltTime = 1.4
-            tiltSide = rng.sign()
-        }
         pointerWasMoving = c.isMoving
     }
 
@@ -444,7 +435,6 @@ public final class CorgiPet: SimulatedPet {
         followCooldown -= dt
         zoomCooldown -= dt
         turnCooldown -= dt
-        tiltTime = max(0, tiltTime - dt)
         actTime += dt
 
         guard simulation.homeTrip == .none else {
@@ -598,8 +588,6 @@ public final class CorgiPet: SimulatedPet {
         case .watch:
             standUp()
             stopHere()
-            watchSeated = false
-            watchMisaligned = 0
             setActivity(.watch, length: rng.range(10, 24))
         case .herd:
             standUp()
@@ -702,25 +690,11 @@ public final class CorgiPet: SimulatedPet {
         let from = simulation.locomotion.position
         let dir = bodyDirection
         let off = abs(dir.signedAngle(to: p - from))
-        if !watchSeated {
-            if posture.isStanding {
-                if off > 0.3, turnCooldown <= 0 {
-                    simulation.rest(1e5, facing: (p - from).angle)
-                    turnCooldown = 0.9
-                } else if off <= 0.3 || actTime > 1.5 {
-                    posture.request(.sit)
-                    watchSeated = true
-                }
-            }
-        } else {
-            // Turned well away from him for a while: up, turn round, sit again.
-            watchMisaligned = off > 1.0 ? watchMisaligned + dt : 0
-            if watchMisaligned > 1.2 {
-                posture.request(.stand)
-                watchSeated = false
-                watchMisaligned = 0
-                actTime = min(actTime, 2)
-            }
+        // He stands and watches: the head follows it, and when it is well
+        // round to the side the whole body turns (never a squashed sit).
+        if posture.isStanding, off > 0.6, turnCooldown <= 0 {
+            simulation.rest(1e5, facing: (p - from).angle)
+            turnCooldown = 1.2
         }
         // Nothing happening: bored, he lies down.
         if let input = pointerInput, input.stillTime > actLength {
@@ -744,7 +718,6 @@ public final class CorgiPet: SimulatedPet {
         if nipping {
             if goal == nil, !goalPending {
                 nipping = false
-                bowHold = rng.chance(0.4) ? 0.45 : 0
             }
             return
         }
@@ -898,7 +871,6 @@ public final class CorgiPet: SimulatedPet {
         look.restFront = shape.restFront
         look.restRear = shape.restRear
         look.legOut = shape.legOut
-        look.sit = shape.sit
         look.curl = shape.curl
 
         // Steps, phased by the distance covered so the feet never slide. A
@@ -968,11 +940,10 @@ public final class CorgiPet: SimulatedPet {
             sim.rest(1e5, facing: (target - sim.locomotion.position).angle)
             turnCooldown = 1.2
         }
-        look.headTilt = GMath.damp(look.headTilt, tiltTime > 0.2 ? tiltSide : 0, rate: 7, dt: dt)
         let wantDrop = sniffing ? 0.75 : 0.0
         if errand == .none { look.headDrop = GMath.damp(look.headDrop, wantDrop, rate: 6, dt: dt) }
 
-        // Play bow: before zoomies, after a nip, and the stretch on getting up.
+        // Play bow: before zoomies, and the stretch on getting up.
         bowHold = max(0, bowHold - dt)
         var wantBow = bowHold > 0 ? 1.0 : 0.0
         if let t = stretchTime {
@@ -1126,7 +1097,6 @@ public final class CorgiPet: SimulatedPet {
         case .carrying:
             if goal == nil, !goalPending {
                 stopHere(facing: -.pi / 2)
-                posture.request(.sit)
                 errand = .presenting(0)
             }
         case .presenting(var t):

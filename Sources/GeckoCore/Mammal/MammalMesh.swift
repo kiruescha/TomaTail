@@ -52,14 +52,10 @@ public struct MammalLook: Sendable, Equatable {
     /// The lying legs, each 0 (folded under the body) … 1 (out as painted).
     /// Order: front left, front right, back left, back right (`LegID`).
     public var legOut: [Double] = [1, 1, 1, 1]
-    /// Sitting: the hindquarters tucked under (the back end drawn shorter).
-    public var sit = 0.0
     /// Curled up asleep, -1 … 1 (the sign is the way round).
     public var curl = 0.0
     /// A shake-off, now (radians of twist; head and rump swing opposite ways).
     public var shake = 0.0
-    /// Head tilted (puzzled), -1 … 1.
-    public var headTilt = 0.0
     /// Where the breath is now, -1 (out) … 1 (in), and how deep it goes
     /// (fraction of the ribcage's width).
     public var breath = 0.0
@@ -211,13 +207,13 @@ public struct MammalMeshPainter {
             var t = sc.t(walk.row(s), in: walk.rig)
             if let r = rest {
                 let b = lying(s)
-                if b > 0 { t = GMath.lerp(t, sc.t(r.row(s), in: r.rig), b) }
-            }
-            if look.sit > 0 {
-                // Sitting: the hindquarters folded under, so from above the
-                // back end is shorter.
-                let ts = sc.t(walk.rows[1], in: walk.rig)
-                if t > ts { t = ts + (t - ts) * (1 - 0.3 * look.sit) }
+                if b > 0 {
+                    // The lying painting's own proportions, stretched to the
+                    // standing body's length: lying down never shortens him.
+                    let span = (walk.rows[3] - walk.rows[0]) / max(r.rows[3] - r.rows[0], 1)
+                    let lyingT = sc.tNeck + (sc.t(r.row(s), in: r.rig) - sc.tNeck) * span
+                    t = GMath.lerp(t, lyingT, b)
+                }
             }
             return t
         }
@@ -227,8 +223,7 @@ public struct MammalMeshPainter {
                 let b = lying(s)
                 if b > 0 { w = GMath.lerp(w, r.rig.width(atRow: r.row(s)), b) }
             }
-            // Sitting, the haunches spread a little.
-            return w * (1 + 0.08 * look.sit * GMath.smoothstep(1.5, 2.6, s))
+            return w
         }
         /// Scales a pose's own half-width at `row` to the shared outline.
         func widthFactor(_ m: Marks, row: Double) -> Double {
@@ -257,7 +252,7 @@ public struct MammalMeshPainter {
         let restFur = GMath.smoothstep(0.15, 0.85, lying)
         let curl = min(1, abs(look.curl))
         // A bouncy step is drawn a little bigger, from the middle of the body.
-        let grow = 1 + 0.035 * look.bounce + 0.03 * look.sit
+        let grow = 1 + 0.035 * look.bounce
         let mid = pose.middle
         func lift(_ p: Vec2) -> Vec2 { grow == 1 ? p : mid + (p - mid) * grow }
         func world(_ m: Marks, row: Double, offset: Double) -> (point: Vec2, left: Vec2, fwd: Vec2) {
@@ -401,18 +396,18 @@ public struct MammalMeshPainter {
     }
 
     /// The head: rigid, turned toward where the head faces (within the
-    /// neck's reach), lowered for a drink or a bow, tilted when puzzled.
+    /// neck's reach), lowered for a drink or a bow.
     private func head(_ m: Marks, alpha: Double, pose: MammalPose, shape: Shape, sc: Scale, limit: Double,
                       lift: (Vec2) -> Vec2, into out: inout Layout) {
         let r = m.rig, look = pose.look, L = pose.length, k = sc.k
         guard let s = r.sprites["head"], let img = r.images["head"] else { return }
         let (p, left0) = pose.frame(at: shape.t(m.s(s.anchor.row)))
         let fwd0 = left0.rotated(by: -.pi / 2)
-        let turn = GMath.clamp(fwd0.signedAngle(to: pose.headDirection.normalized(or: fwd0)), -limit, limit) + 0.12 * look.headTilt
+        let turn = GMath.clamp(fwd0.signedAngle(to: pose.headDirection.normalized(or: fwd0)), -limit, limit)
         let f = fwd0.rotated(by: turn), left = f.perpendicular
-        let hs = k * (1 - 0.06 * look.headDrop - 0.07 * look.bow + 0.04 * look.sit)
+        let hs = k * (1 - 0.06 * look.headDrop - 0.07 * look.bow)
         let reach = f * ((0.035 * look.headDrop + 0.03 * look.stretch) * L)
-        let a = Affine2(x: -left * (hs * (1 - 0.08 * abs(look.headTilt))), y: -f * hs, sending: Vec2(s.pivot[0], s.pivot[1]),
+        let a = Affine2(x: -left * hs, y: -f * hs, sending: Vec2(s.pivot[0], s.pivot[1]),
                         to: p + reach)
         let w = Double(img.width), h = Double(img.height)
         let uv = [Vec2(0, 0), Vec2(w, 0), Vec2(w, h), Vec2(0, h)]
@@ -431,7 +426,7 @@ public struct MammalMeshPainter {
         let L = pose.length, look = pose.look
         // Lying or curled up, the body is on the floor: a tighter shadow.
         let low = max(look.rest, min(1, abs(look.curl)))
-        let shadow = PetPaint.shadowOffset(L) * (1 + 2.5 * look.bounce + 0.8 * look.bow + 0.3 * look.sit) * (1 - 0.4 * low)
+        let shadow = PetPaint.shadowOffset(L) * (1 + 2.5 * look.bounce + 0.8 * look.bow) * (1 - 0.4 * low)
         canvas.drawMeshes(lay.meshes, shadow: (shadow, RGBA(0, 0, 0, shadowOpacity)))
         if look.tongue > 0.02 {
             // Lapping: the tongue curls out under the snout and back.

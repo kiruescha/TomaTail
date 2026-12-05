@@ -1,22 +1,21 @@
 import Foundation
 
-/// How Leo holds himself — standing, sitting, lying flat (the frog
-/// "sploot") or curled up — and the movement from one to another.
+/// How Leo holds himself — standing, lying flat (the frog "sploot") or
+/// curled up — and the movement from one to another.
 ///
 /// Lying down is a sequence, not a swap: the front legs slide forward and
 /// the chest goes down, then the rump, then the hind legs slide out behind
 /// one after the other. Getting up runs the other way round: the hind legs
-/// come in, the rump pushes up, then the front. Sitting folds the
-/// hindquarters under; curling up bends the whole body round.
+/// come in, the rump pushes up, then the front. Curling up bends the whole
+/// body round. None of them shortens the body (no squashed sit).
 public struct CorgiPosture: Sendable {
-    public enum Kind: String, Sendable { case stand, sit, sploot, curl }
+    public enum Kind: String, Sendable { case stand, sploot, curl }
 
     /// What the body looks like now (fed to `MammalLook`).
     public struct Shape: Sendable, Equatable {
         public var restFront = 0.0
         public var restRear = 0.0
         public var legOut: [Double] = [0, 0, 0, 0]
-        public var sit = 0.0
         public var curl = 0.0
         public init() {}
     }
@@ -38,7 +37,7 @@ public struct CorgiPosture: Sendable {
     public func isSettled(in kind: Kind) -> Bool { from == kind && to == kind && progress >= 1 }
     /// Fully up on all four feet: free to walk.
     public var isStanding: Bool {
-        isSettled(in: .stand) && shape.restFront < 0.01 && shape.restRear < 0.01 && shape.sit < 0.02 && abs(shape.curl) < 0.02
+        isSettled(in: .stand) && shape.restFront < 0.01 && shape.restRear < 0.01 && abs(shape.curl) < 0.02
     }
     /// Anything but standing, or on the way (he stays put meanwhile).
     public var isDown: Bool { !isStanding }
@@ -85,7 +84,6 @@ public struct CorgiPosture: Sendable {
         let r = 14.0
         shape.restFront = GMath.damp(shape.restFront, want.restFront, rate: r, dt: dt)
         shape.restRear = GMath.damp(shape.restRear, want.restRear, rate: r, dt: dt)
-        shape.sit = GMath.damp(shape.sit, want.sit, rate: r, dt: dt)
         shape.curl = GMath.damp(shape.curl, want.curl, rate: r, dt: dt)
         for i in 0..<4 { shape.legOut[i] = GMath.damp(shape.legOut[i], want.legOut[i], rate: r, dt: dt) }
         if from == to, progress >= 1, abs(shape.restFront - want.restFront) < 1e-3, abs(shape.curl - want.curl) < 1e-3 {
@@ -118,15 +116,10 @@ public struct CorgiPosture: Sendable {
             s.legOut[1] = 1 - ss(0.44, 0.84, u)
             s.restFront = 1 - ss(0.42, 0.9, u)
         }
-        // Sitting and curling fade in and out with the movement (while
-        // lying down from a sit, the sit goes first).
-        let e = GMath.easeInOut(u)
-        let leaving = b == .sploot ? ss(0, 0.4, u) : e
-        s.sit = (a == .sit ? 1 - leaving : 0) + (b == .sit ? e : 0)
+        // Curling fades in and out with the movement.
         let curlIn = ss(0.15, 1, u), curlOut = ss(0, 0.8, u)
         s.curl = curlSide * ((a == .curl ? 1 - curlOut : 0) + (b == .curl ? curlIn : 0))
         if a == b {
-            s.sit = a == .sit ? 1 : 0
             s.curl = a == .curl ? curlSide : 0
         }
         return s

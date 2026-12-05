@@ -249,4 +249,76 @@ final class CorgiTests: XCTestCase {
             }
         }
     }
+
+    // MARK: Painted body
+
+    private let leoDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Art/PaintedPets/leo/mesh")
+
+    /// Leo's painting, sizes from the PNG headers (no pixels needed).
+    private func leoRig() throws -> MammalRig {
+        let rig = MammalRig.load(from: leoDir, poses: ["walk", "rest"]) { url in
+            guard let d = try? Data(contentsOf: url), d.count > 24 else { return nil }
+            func be32(_ o: Int) -> Int { d[o..<o + 4].reduce(0) { $0 << 8 | Int($1) } }
+            return PetImage(width: be32(16), height: be32(20), backing: NSNull())
+        }
+        return try XCTUnwrap(rig, "Art/PaintedPets/leo/mesh should load")
+    }
+
+    /// How long the painted body is: along the middle of the body strip.
+    private func paintedBodyLength(_ c: CorgiPet, _ rig: MammalRig) -> Double? {
+        guard let painter = c.meshPainter else { return nil }
+        let bodies = [rig.walk.body] + (rig.rest.map { [$0.body] } ?? [])
+        let strips = painter.layout(c.mammalPose).meshes.filter { m in bodies.contains { $0 === m.image } && m.opacity > 0.5 }
+        guard let strip = strips.first else { return nil }
+        let mid = stride(from: 2, to: strip.positions.count, by: 5).map { strip.positions[$0] }
+        return zip(mid, mid.dropFirst()).reduce(0) { $0 + $1.0.distance(to: $1.1) }
+    }
+
+    /// Kirill: no squashed, shortened body when the pointer is near him (it
+    /// was a sit). Whatever he does — herding, watching a still pointer,
+    /// lying down, bringing his toy — the body keeps its length.
+    func testTheBodyNeverGetsSquashedShorter() throws {
+        let rig = try leoRig()
+        CorgiPet.paintedRig = rig
+        defer { CorgiPet.paintedRig = nil }
+
+        func check(_ c: CorgiPet, _ seconds: Double, cursor: ((Double) -> CursorInput?)? = nil, _ what: String) throws {
+            run(c, 1.0 / 60)
+            let full = try XCTUnwrap(paintedBodyLength(c, rig))
+            var shortest = full, at = ""
+            run(c, seconds, cursor: cursor) {
+                if let l = self.paintedBodyLength(c, rig), l < shortest { shortest = l; at = c.statusLabel }
+                return false
+            }
+            XCTAssertGreaterThan(shortest / full, 0.95, "\(what): body \(Int(100 * shortest / full))% long while \(at)")
+        }
+
+        // The pointer darting about near him, then stopping close by.
+        let c = corgi(seed: 3)
+        c.needs.energy = 0.9
+        c.needs.boredom = 0.8
+        let home = c.simulation.locomotion.position
+        try check(c, 50, cursor: { t in
+            if t < 20 {
+                let p = home + Vec2(180 * sin(t * 2.1), 140 * sin(t * 2.9))
+                return CursorInput(position: p, velocity: Vec2(380 * cos(t * 2.1), 400 * cos(t * 2.9)), stillTime: 0)
+            }
+            return CursorInput(position: home + Vec2(180 * sin(42), 140 * sin(58)), stillTime: t - 20)
+        }, "pointer near")
+        // Told to watch: he stands and turns his head; no sit.
+        let w = corgi(seed: 9)
+        try check(w, 12, cursor: { _ in CursorInput(position: w.head + Vec2(160, 90), stillTime: 3) }, "watching")
+        // Lying down and getting up again.
+        let l = corgi(seed: 4)
+        l.lieDownNow()
+        try check(l, 4, "lying down")
+        l.getUpNow()
+        try check(l, 3, "getting up")
+        // At home: bringing the toy and waiting with it.
+        let d = corgi(den: true, seed: 12)
+        d.needs.boredom = 0.9
+        try check(d, 60, "in the den")
+    }
 }
+
