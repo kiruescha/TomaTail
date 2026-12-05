@@ -15,10 +15,10 @@
 .nd-tilt{position:absolute;inset:0;transform-style:preserve-3d;will-change:transform}
 .nd-layer{position:absolute;inset:0}
 .nd-wall,.nd-desk{transform:translateZ(-40px) scale(var(--zs,1.0286))}
-.nd-wall{width:100%;height:100%;display:block}
+.nd-wall{inset:-48px;width:calc(100% + 96px);height:calc(100% + 96px);display:block}
 .nd-desk{pointer-events:none}
-.nd-bezel{transform:translateZ(10px);pointer-events:none;width:100%;height:100%;overflow:visible}
-.nd-glare{transform:translateZ(12px);pointer-events:none;background:radial-gradient(60% 50% at var(--gx,50%) var(--gy,30%),rgba(255,255,255,.07),transparent 70%);mix-blend-mode:screen}
+.nd-bezel{transform:none;pointer-events:none;inset:-120px;width:calc(100% + 240px);height:calc(100% + 240px);overflow:visible}
+.nd-glare{inset:-60px;transform:none;pointer-events:none;background:radial-gradient(60% 50% at var(--gx,50%) var(--gy,30%),rgba(255,255,255,.07),transparent 70%);mix-blend-mode:screen}
 
 /* the notch: one black shape that grows into the panel (clip-path set per frame) */
 .nd-island{position:absolute;top:0;left:0;transform:translateZ(0);filter:drop-shadow(0 3px 10px rgba(0,0,0,var(--shadow,0)))}

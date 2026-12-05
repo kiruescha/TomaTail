@@ -197,63 +197,95 @@ function layout() {
   drawIsland(true);
 }
 
+const WALL_M = 48;
 function paintWall() {
-  const { W, H, map, v0 } = G, dpr = Math.min(2, window.devicePixelRatio || 1);
-  wall.width = Math.round(W * dpr); wall.height = Math.round(H * dpr);
+  /* A calm, macOS-style wallpaper: broad flowing waves of light in Tomatail's colours on a deep
+     night blue. The waves bow with the screen's curve. They're painted at quarter size, blurred
+     (a few box-blur passes) and scaled up, so every edge is soft, with a whisper of grain
+     against banding. */
+  const { W, H, narrow } = G, dpr = Math.min(2, window.devicePixelRatio || 1);
+  /* the canvas overhangs the screen by M on every side, so tilting never shows its edge */
+  const M = WALL_M;
+  wall.width = Math.round((W + 2 * M) * dpr); wall.height = Math.round((H + 2 * M) * dpr);
   const c = wall.getContext('2d');
-  c.setTransform(dpr, 0, 0, dpr, 0, 0);
-  c.fillStyle = '#05060a'; c.fillRect(0, 0, W, H);
-  let seed = 7; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const vTop = v0 - 0.02, vBot = 3;
-  const line = (u, w, col) => {
-    c.beginPath();
-    for (let i = 0; i <= 30; i++) { const v = vTop + (vBot - vTop) * Math.pow(i / 30, 1.4), p = map(u, v); i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]); }
-    c.lineWidth = w * map(u, 0.2)[2]; c.strokeStyle = col; c.stroke();
-  };
-  /* light-streak curtains (rounded at the bottom, like tall windows) with dark slits between them;
-     the middle slit runs under the notch. Every streak is a straight line bent by the lens. */
-  const bands = [[-2.7, -1.42, 0.6], [-1.3, -0.055, 0.26], [0.055, 1.3, 0.17], [1.42, 2.7, 0.48]];
-  c.globalCompositeOperation = 'lighter';
-  for (const [u0, u1, vE] of bands) {
-    const vEnd = G.narrow ? vE * 2.6 + 0.2 : vE;
-    const n = Math.round((u1 - u0) * 230), r = 0.2;
-    for (let i = 0; i < n; i++) {
-      const f = (i + rand()) / n, u = u0 + (u1 - u0) * f;
-      const e = Math.min(f, 1 - f) * (u1 - u0);                       /* distance to the band's side */
-      const end = vEnd - (e < r ? r - Math.sqrt(r * r - (r - e) * (r - e)) : 0);
-      const body = Math.pow(Math.sin(Math.PI * f), 0.5) * (0.55 + 0.45 * Math.sin(u * 3.1 + 0.7) ** 2);
-      const b = body * (0.3 + 0.7 * Math.pow(rand(), 0.9)), x = rand();
-      let col;
-      if (x < 0.006) col = `rgba(255,138,10,${0.45 * body})`;
-      else if (x < 0.009) col = `rgba(156,204,116,${0.45 * body})`;
-      else col = `hsla(${208 + rand() * 18},${24 + 24 * rand()}%,${26 + 54 * b}%,${0.12 + 0.5 * b})`;
-      c.beginPath();
-      for (let j = 0; j <= 30; j++) { const v = vTop + (end - vTop) * j / 30, q = map(u, v); j ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); }
-      c.lineWidth = (0.5 + rand() * 1.9) * map(u, 0.2)[2]; c.strokeStyle = col; c.lineCap = 'round'; c.stroke();
-    }
+  c.setTransform(dpr, 0, 0, dpr, M * dpr, M * dpr);
+  c.fillStyle = '#040408'; c.fillRect(-M, -M, W + 2 * M, H + 2 * M);
+  const sc = 0.25, w = Math.max(8, Math.round((W + 2 * M) * sc)), h = Math.max(8, Math.round((H + 2 * M) * sc));
+  const off = document.createElement('canvas'); off.width = w; off.height = h;
+  const o = off.getContext('2d');
+  o.translate(M * sc, M * sc);   /* soft layer covers the overhang too */
+  let g = o.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, '#0b1022'); g.addColorStop(0.6, '#070812'); g.addColorStop(1, '#040408');
+  o.fillStyle = g; o.fillRect(-M * sc, -M * sc, w, h);
+  /* a wave: crest y(x) in screen px, bowed like the lens, thickness t, colour rgb, strength a */
+  const bow = x => { const d = (x - W / 2) / (W / 2); return d * d * H * 0.08; };
+  const yS = narrow ? 1.25 : 1;
+  const waves = [
+    { y: 0.30, amp: 0.10, f: 1.1, p: 2.0, t: 0.34, rgb: [52, 74, 170], a: 0.55 },
+    { y: 0.48, amp: 0.13, f: 0.8, p: 0.3, t: 0.30, rgb: [28, 160, 128], a: 0.75 },
+    { y: 0.60, amp: 0.09, f: 1.3, p: 3.4, t: 0.10, rgb: [255, 146, 40], a: 0.6 },
+    { y: 0.70, amp: 0.10, f: 0.9, p: 1.4, t: 0.26, rgb: [140, 196, 64], a: 0.40 },
+    { y: 0.86, amp: 0.08, f: 1.0, p: 4.6, t: 0.30, rgb: [96, 70, 190], a: 0.45 }
+  ];
+  const crest = wv => x => H * Math.min(0.97, wv.y * yS) + H * wv.amp * Math.sin(wv.f * (x / W) * Math.PI * 2 + wv.p) + H * 0.025 * Math.sin(2.7 * (x / W) * Math.PI * 2 + wv.p * 1.9) + bow(x);
+  o.globalCompositeOperation = 'lighter';
+  for (const wv of waves) {
+    const top = crest(wv), th = H * wv.t;
+    o.beginPath();
+    for (let i = 0; i <= 80; i++) { const x = -W * 0.1 - M + (W * 1.2 + 2 * M) * i / 80; i ? o.lineTo(x * sc, top(x) * sc) : o.moveTo(x * sc, top(x) * sc); }
+    for (let i = 80; i >= 0; i--) { const x = -W * 0.1 - M + (W * 1.2 + 2 * M) * i / 80; o.lineTo(x * sc, (top(x) + th) * sc); }
+    o.closePath();
+    const yc = top(W / 2) * sc;
+    g = o.createLinearGradient(0, yc - 2, 0, yc + th * sc);
+    const [r, gg, bb] = wv.rgb;
+    g.addColorStop(0, `rgba(${r},${gg},${bb},${wv.a})`); g.addColorStop(0.3, `rgba(${r},${gg},${bb},${wv.a * 0.45})`); g.addColorStop(1, `rgba(${r},${gg},${bb},0)`);
+    o.fillStyle = g; o.fill();
   }
+  /* box blur x3 ≈ gaussian */
+  o.setTransform(1, 0, 0, 1, 0, 0);
+  const img = o.getImageData(0, 0, w, h), d = img.data, tmp = new Float32Array(d.length);
+  const rad = Math.max(2, Math.round(h * 0.035));
+  const pass = (src, dst, horiz) => {
+    const n = horiz ? w : h, m = horiz ? h : w, win = rad * 2 + 1;
+    for (let j = 0; j < m; j++) for (let ch = 0; ch < 4; ch++) {
+      let acc = 0; const at = i => { i = i < 0 ? 0 : i >= n ? n - 1 : i; return ((horiz ? j * w + i : i * w + j) << 2) + ch; };
+      for (let i = -rad; i <= rad; i++) acc += src[at(i)];
+      for (let i = 0; i < n; i++) { dst[at(i)] = acc / win; acc += src[at(i + rad + 1)] - src[at(i - rad)]; }
+    }
+  };
+  let A = Float32Array.from(d), B = tmp;
+  for (let k = 0; k < 3; k++) { pass(A, B, true); pass(B, A, false); }
+  for (let i = 0; i < d.length; i++) d[i] = A[i];
+  o.putImageData(img, 0, 0);
+  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+  c.drawImage(off, -M, -M, W + 2 * M, H + 2 * M);
   c.globalCompositeOperation = 'source-over';
-  /* grid lines bowing outward */
-  c.strokeStyle = 'rgba(255,255,255,.05)'; c.lineWidth = 1;
-  for (let v = Math.ceil(v0 * 4) / 4; v <= vBot; v += 0.25) { c.beginPath(); for (let i = 0; i <= 80; i++) { const p = map(-3 + 6 * i / 80, v); i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]); } c.stroke(); }
-  for (let u = -3; u <= 3.001; u += 0.25) { c.beginPath(); for (let i = 0; i <= 40; i++) { const p = map(u, vTop + (vBot - vTop) * i / 40); i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]); } c.stroke(); }
-  /* calm it down: darker towards the edges and the bottom, a little warmth under the notch */
-  let g = c.createRadialGradient(W / 2, G.apex, 0, W / 2, G.apex, Math.max(W, H) * 0.95);
-  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.6, 'rgba(0,0,0,.18)'); g.addColorStop(1, 'rgba(0,0,0,.7)');
-  c.fillStyle = g; c.fillRect(0, 0, W, H);
-  g = c.createLinearGradient(0, H * 0.5, 0, H); g.addColorStop(0, 'rgba(3,3,5,0)'); g.addColorStop(1, 'rgba(3,3,5,.55)');
-  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  /* vignette, warmth under the notch, fine grain */
+  g = c.createRadialGradient(W / 2, G.apex, 0, W / 2, G.apex, Math.max(W, H) * 0.95);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.65, 'rgba(0,0,0,.18)'); g.addColorStop(1, 'rgba(0,0,0,.65)');
+  c.fillStyle = g; c.fillRect(-M, -M, W + 2 * M, H + 2 * M);
   g = c.createRadialGradient(W / 2, G.apex + G.nh, 0, W / 2, G.apex + G.nh, G.pw * 0.55);
   g.addColorStop(0, 'rgba(255,150,40,.07)'); g.addColorStop(1, 'rgba(255,150,40,0)');
-  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  c.fillStyle = g; c.fillRect(-M, -M, W + 2 * M, H + 2 * M);
+  const n = document.createElement('canvas'); n.width = n.height = 128;
+  const nc = n.getContext('2d'), id = nc.createImageData(128, 128);
+  let seed = 7; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < id.data.length; i += 4) { const v = rand() * 255; id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 9; }
+  nc.putImageData(id, 0, 0);
+  c.fillStyle = c.createPattern(n, 'repeat'); c.fillRect(-M, -M, W + 2 * M, H + 2 * M);
+  c.globalCompositeOperation = 'destination-out';
+  c.beginPath(); c.moveTo(-M, -M);
+  for (let i = 0; i <= 120; i++) { const x = -M + (W + 2 * M) * i / 120; c.lineTo(x, G.rimY(x) - 3); }
+  c.lineTo(W + M, -M); c.closePath(); c.fillStyle = '#000'; c.fill();
+  c.globalCompositeOperation = 'source-over';
 }
 
 function paintBezel() {
   const { W, H, rimY, narrow } = G, lid = narrow ? 16 : 26, rimW = narrow ? 3.5 : 5;
-  const xs = []; for (let i = 0; i <= 120; i++) xs.push(-20 + (W + 40) * i / 120);
+  const xs = []; for (let i = 0; i <= 120; i++) xs.push(-120 + (W + 240) * i / 120);
   const curve = (off) => xs.map(x => `${x.toFixed(1)} ${(rimY(x) + off).toFixed(1)}`);
   const band = (a, b) => 'M' + curve(a).join('L') + 'L' + curve(b).reverse().join('L') + 'Z';
-  bezel.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  bezel.setAttribute('viewBox', `-120 -120 ${W + 240} ${H + 240}`);   /* the svg overhangs the screen by 120px */
   bezel.innerHTML = `<defs>
     <linearGradient id="nd-lid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#17181b"/><stop offset=".7" stop-color="#0b0b0d"/><stop offset="1" stop-color="#000"/></linearGradient>
     <linearGradient id="nd-rim" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7d8089"/><stop offset=".3" stop-color="#d9dce1"/><stop offset=".5" stop-color="#f6f7f8"/><stop offset=".7" stop-color="#d9dce1"/><stop offset="1" stop-color="#7d8089"/></linearGradient></defs>
@@ -378,7 +410,7 @@ function stepTilt(dt) {
   const tx = tiltTarget.on ? tiltTarget.x * k : 0, ty = tiltTarget.on ? tiltTarget.y * k : 0;
   const a = 1 - Math.exp(-dt * 5);
   tiltNow.x += (tx - tiltNow.x) * a; tiltNow.y += (ty - tiltNow.y) * a;
-  tilt.style.transform = `rotateX(${(-tiltNow.y * 8).toFixed(3)}deg) rotateY(${(tiltNow.x * 10).toFixed(3)}deg)`;
+  tilt.style.transform = `rotateX(${(-tiltNow.y * 8).toFixed(3)}deg) rotateY(${(tiltNow.x * 10).toFixed(3)}deg) scale(${(1 + 0.012 * Math.min(1, Math.hypot(tiltNow.x, tiltNow.y))).toFixed(4)})`;   /* grow a touch while tilted so no edge comes into view */
   glare.style.setProperty('--gx', (50 + tiltNow.x * 60).toFixed(1) + '%');
   glare.style.setProperty('--gy', (30 + tiltNow.y * 40).toFixed(1) + '%');
   return Math.abs(tx - tiltNow.x) > 1e-4 || Math.abs(ty - tiltNow.y) > 1e-4;
