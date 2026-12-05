@@ -1,20 +1,34 @@
 import Foundation
 
-/// Leo, the corgi: playful but not a pest. A short-legged waddle with a
-/// clear rump wiggle in time with quick little steps, real breathing (slower
-/// and deeper asleep), a head that follows the pointer within the neck's
-/// reach, now and then a bouncy trot, a play bow or a burst of zoomies, and
-/// long calm rests flat on his belly ("frog" pose) in between.
+/// Leo, the corgi. A calm little herding dog with short bursts of play.
 ///
-/// At home in the notch (`furnishDen`) he has a water bowl he laps from
-/// after a trip out (the water level drops) and a rope toy he nudges or
-/// carries about; asleep there his paws twitch (dreams) and he snores
-/// (`snores` counts the breaths; the app plays a very quiet sound).
+/// What he does comes from how he feels (`Needs`: energy, thirst, boredom,
+/// curiosity, and heat after running), not from dice alone:
+/// - sniffing walks, a few body lengths at a time, stopping to put his nose
+///   down and sweep it about;
+/// - standing and looking around; sitting to watch you when the pointer
+///   stops nearby, with a puzzled head tilt now and then;
+/// - herding: a pointer that moves about near him gets circled at a trot,
+///   with the odd quick dash at it (a nip at its heels) — for a while, then
+///   he has had enough;
+/// - following the pointer when it settles far away (he likes to be near);
+/// - splooting (lying flat, legs out) to cool down after running, or when
+///   bored and ignored; short naps, flat or curled up (circling first);
+/// - getting up with a play-bow stretch and a shake-off;
+/// - rare zoomies when he's full of beans and bored;
+/// - at home in the notch: laps from his water bowl when thirsty (the level
+///   drops), nudges his rope toy or brings it to the front and waits;
+///   asleep, his paws twitch and he snores (`snores`; the app plays a very
+///   quiet sound).
 ///
-/// Like the chameleon, it runs on `GeckoSimulation` (behaviour, windows,
-/// pointer, home trips) and adds its own body on top: the simulated spine,
-/// straightened (a dog's back is stiff), carries the painted body from the
-/// snout (t = 0) to the rump (t = 1).
+/// His body: a short-legged waddle, the rump swinging with each step at a
+/// walk and steadier at a trot or a gallop; real breathing (slower asleep,
+/// a pant after a run); the head turning within the neck's reach. Standing,
+/// sitting, lying and curling up are movements (`CorgiPosture`); while he is
+/// down he stays put, and he gets up before he goes anywhere.
+///
+/// It runs on `GeckoSimulation` for walking about, windows and trips home,
+/// but makes its own decisions: the simulation only gets told where to go.
 public final class CorgiPet: SimulatedPet {
     public struct Tuning: Sendable {
         /// Snout-to-rump length relative to the size setting.
@@ -25,15 +39,34 @@ public final class CorgiPet: SimulatedPet {
         public var cycle = 0.3
         /// Rump wiggle at a walk (radians each side).
         public var wiggle = 0.13
-        /// How straight the back is held (0: bends like a lizard, 1: rigid).
-        public var stiffness = 0.6
-        /// Seconds between zoomies (then a coin flip), scaled by the speed setting.
+        /// How far the back bends at most (radians, neck to rump).
+        public var maxBend = 0.4
+        /// How far the head turns from the body (radians).
+        public var headLimit = 0.6
+        /// Paces, body lengths a second (before the speed setting).
+        public var walkPace = 1.25, trotPace = 1.9, runPace = 2.9
+        /// Seconds between zoomies at the most.
         public var zoomiesEvery = (240.0, 540.0)
-        /// Chance that a walk is a bouncy trot.
-        public var bouncyChance = 0.22
-        /// Lies down after standing still this long (s).
-        public var lieDownAfter = 1.6
         public init() {}
+    }
+
+    /// How he feels, each 0 … 1.
+    public struct Needs: Sendable, Equatable {
+        /// Full of beans (1) … worn out (0).
+        public var energy = 0.75
+        public var thirst = 0.1
+        /// Nothing happening for a while.
+        public var boredom = 0.3
+        /// Wants to sniff about.
+        public var curiosity = 0.5
+        /// Warm from running (lies flat to cool down).
+        public var heat = 0.0
+        public init() {}
+    }
+
+    /// What he is doing.
+    public enum Activity: String, Sendable {
+        case idle, sniff, watch, herd, follow, sploot, nap, settle, zoomies, errand, trip, sent
     }
 
     /// The water bowl and the toy in his den (positions in the den's space).
@@ -48,7 +81,7 @@ public final class CorgiPet: SimulatedPet {
         public var toyHeld = false
     }
 
-    /// What he is up to in the den, on top of the behaviour.
+    /// What he is up to in the den.
     public enum Errand: Equatable, Sendable {
         case none
         case toBowl
@@ -56,6 +89,8 @@ public final class CorgiPet: SimulatedPet {
         case toToy(carry: Bool)
         case nudging(Double)
         case carrying(Vec2)
+        /// Brought the toy to the front of the den and waits, sitting.
+        case presenting(Double)
     }
 
     public let simulation: GeckoSimulation
@@ -70,6 +105,9 @@ public final class CorgiPet: SimulatedPet {
     public private(set) var mammalPose: MammalPose
     public private(set) var den: Den?
     public private(set) var errand = Errand.none
+    public private(set) var posture = CorgiPosture()
+    public var needs = Needs()
+    public private(set) var activityNow = Activity.idle
     /// Wants a drink: laps from the bowl at the next chance (den only).
     public var thirsty = false
     /// Counts snoring breaths (asleep in the den); the app plays a sound per change.
@@ -77,32 +115,69 @@ public final class CorgiPet: SimulatedPet {
     /// Counts water-bowl laps (the app may play a tiny sound).
     public private(set) var laps = 0
     /// True while zoomies are on.
-    public private(set) var zooming = false
+    public var zooming: Bool { activityNow == .zoomies }
 
     private var windowsOn = false
     private var frame = 0
     private var rng: SeededRandom
     private var time = 0.0
     private var userPaused = false
-    private var gettingUp = false
-    private var restLinear = 0.0
-    private var still = 0.0
+    private var followPointer = true
+
+    // Mind.
+    private var actTime = 0.0
+    private var actLength = 3.0
+    private var goal: Vec2?
+    private var goalPace = 1.25
+    private var goalRun = false
+    private var goalPending = false
+    private var goalIssued = false
+    private var goalRefresh = 0.0
+    private var goalAge = 0.0
+    private var sniffLegs = 0
+    private var sniffStop = 0.0
+    private var sniffNext = 0.0
+    private var herdAngle = 0.0
+    private var herdSide = 1.0
+    private var nipTimer = 0.0
+    private var nipping = false
+    private var herdCooldown = 2.0
+    private var followCooldown = 10.0
+    private var zoomCooldown: Double
+    private var zoomLap = false
+    private var watchSeated = false
+    private var watchMisaligned = 0.0
+    private var napCurled = false
+    private var turnCooldown = 0.0
+    private var settleTurns: [Vec2] = []
+
+    // Senses.
+    private var pointer: Vec2?
+    private var pointerInput: CursorInput?
+    private var pointerWasMoving = false
+    private var attendPoint: Vec2?
+    private var tiltTime = 0.0
+    private var tiltSide = 1.0
+
+    // Body.
     private var stepPhase = 0.0
     private var stepAmount = 0.0
     private var wiggleAmount = 0.0
     private var breathPhase = 0.0
     private var breathPeriod = 3.2
     private var breathDepth = 0.03
-    private var pant = 0.0
     private var headAngle = 0.0
-    private var bouncy = false
+    /// The body's direction and bend, smoothed: the simulation's spine
+    /// sways like a lizard's when it runs; a dog's back doesn't.
+    private var bodyAngle: Double?
+    private var bendSmooth = 0.0
+    private var headWant = 0.0
     private var bounceAmount = 0.0
     private var bow = 0.0
     private var bowHold = 0.0
     private var stretchTime: Double?
-    private var lastState = BehaviourState.idle
-    private var zoomTimer: Double
-    private var zoomPending = false
+    private var shakeTime: Double?
+    private var pendingFlourishes: [Flourish] = []
     private var twitchTimer = 4.0
     private var twitchLeft = 0.0
     private var twitchLegs: [Double] = [0, 0, 0, 0]
@@ -110,29 +185,43 @@ public final class CorgiPet: SimulatedPet {
     private var lastBreathSign = 1.0
     private var lapTick = 0.0
 
+    private enum Flourish { case stretch, shake }
+
     public init(simulation: GeckoSimulation, seed: UInt64 = 0xD06) {
         self.simulation = simulation
         rng = SeededRandom(seed: seed ^ 0xC0461)
         meshPainter = Self.paintedRig.map { MammalMeshPainter(rig: $0) }
-        zoomTimer = 90 + Double(seed % 120)
-        // A dog: no sliding down the screen or lizard crawling, and longer rests.
+        zoomCooldown = 120 + Double(seed % 120)
+        posture.leftFirst = seed % 2 == 0
+        // A dog: no sliding down the screen or lizard crawling; it makes its
+        // own decisions (the simulation doesn't chase the pointer itself).
         simulation.speciesTweaks(restFactor: 2.2, excluded: [.fall, .climb])
+        simulation.followsCursor = false
         simulation.setSettings(.init(length: simulation.settings.length * tuning.lengthFactor,
                                      speedMultiplier: simulation.settings.speedMultiplier * tuning.speedFactor))
         mammalPose = MammalPose(length: simulation.settings.length, centre: [], headDirection: Vec2(0, 1), look: MammalLook())
+        simulation.rest(1e5)
         mammalPose = makePose()
     }
 
     // MARK: Pet
 
-    public func update(dt: Double, context: PetContext) {
-        simulation.isPaused = userPaused || gettingUp
-        simulation.step(dt: dt, cursor: context.cursor, scene: context.scene)
-        windowsOn = context.scene != nil
-        frame &+= 1
-        let dt = min(dt, 0.1)
+    public func update(dt rawDt: Double, context: PetContext) {
+        let dt = min(rawDt, 0.1)
         if !userPaused {
             time += dt
+            sense(context.cursor, dt)
+            think(dt)
+            posture.update(dt: dt)
+            updateFlourishes(dt)
+            if goalPending, canMove { issueGoal() }
+        }
+        simulation.isPaused = userPaused || (simulation.homeTrip == .none && !canMove)
+        simulation.step(dt: rawDt, cursor: nil, scene: context.scene)
+        windowsOn = context.scene != nil
+        frame &+= 1
+        if !userPaused {
+            checkArrival()
             updateBody(dt)
             updateDen(dt)
         }
@@ -172,19 +261,25 @@ public final class CorgiPet: SimulatedPet {
     }
 
     public var activity: PetActivity {
-        let a = simulation.activity
-        if gettingUp || zooming || errand != .none || twitchLeft > 0 || abs(look.rest - (restLinear > 0.5 ? 1 : 0)) > 0.01
-            || bow > 0.01 || stretchTime != nil || den?.toyVelocity.length ?? 0 > 0.5 { return .active }
-        return meshPainter != nil && a == .gentle ? .active : a
+        let moving = simulation.locomotion.speed > 0.02 * simulation.settings.length
+        let shaping = !posture.isSettled(in: posture.to) || abs(posture.shape.restFront - posture.shape.restRear) > 0.01
+        if moving || shaping || goal != nil || zooming || errand != .none || twitchLeft > 0 || bow > 0.01
+            || stretchTime != nil || shakeTime != nil || tiltTime > 0 || abs(headAngle - headWant) > 0.015
+            || den?.toyVelocity.length ?? 0 > 0.5 {
+            return .active
+        }
+        if let p = pointerInput, p.isMoving, pointer != nil, activityNow != .nap { return .active }
+        return .calm
     }
 
     public var isPaused: Bool {
         get { userPaused }
-        set { userPaused = newValue; simulation.isPaused = newValue || gettingUp }
+        set { userPaused = newValue; simulation.isPaused = newValue || !canMove }
     }
+    /// The "follow the pointer" setting: off, he ignores it.
     public var followsCursor: Bool {
-        get { simulation.followsCursor }
-        set { simulation.followsCursor = newValue }
+        get { followPointer }
+        set { followPointer = newValue }
     }
 
     public func configure(length: Double, speedMultiplier: Double) {
@@ -195,44 +290,50 @@ public final class CorgiPet: SimulatedPet {
     public func setDisplays(_ areas: [Rect]) { simulation.setWorld(World(areas: areas)) }
 
     public func desktopSwitched(to area: Rect, fromRight: Bool) -> Bool {
-        standUpNow()
+        leaveForTrip()
         simulation.walkIn(to: area, fromRight: fromRight)
         return true
     }
 
     public var statusLabel: String {
-        if zooming { return "zoomies" }
         switch errand {
         case .lapping: return "lapping"
         case .toBowl: return "to bowl"
-        case .toToy, .nudging, .carrying: return "toy"
+        case .toToy, .nudging, .carrying, .presenting: return "toy"
         case .none: break
         }
-        let s = simulation.state.rawValue
-        return look.rest > 0.5 ? s + " (lying)" : (bouncy && simulation.state == .walk ? "bouncy trot" : s)
+        switch activityNow {
+        case .herd: return nipping ? "herding (nip)" : "herding"
+        case .sniff: return sniffStop > 0 ? "sniffing" : "sniffing walk"
+        case .nap: return napCurled ? "nap (curled)" : "nap"
+        case .watch: return watchSeated ? "sitting, watching" : "watching"
+        case .trip: return simulation.state.rawValue
+        default: return activityNow.rawValue
+        }
     }
 
     public var homeTrip: HomeTrip { simulation.homeTrip }
     public func goHome(door: Vec2) -> Bool {
-        standUpNow()
-        endErrand()
+        leaveForTrip()
         simulation.goHome(door: door)
         return true
     }
     public func comeOut(door: Vec2, clearance: Double, celebrating: Bool) {
-        standUpNow()
+        leaveForTrip()
         simulation.comeOut(door: door, clearance: clearance, celebrating: celebrating)
     }
     public func settleAtHome(door: Vec2) { simulation.settleAtHome(door: door) }
     public func peek(door: Vec2) {
-        standUpNow()
+        leaveForTrip()
         simulation.peek(door: door)
     }
 
     @discardableResult
     public func attend(to point: Vec2?, turning: Bool) -> Bool {
-        if point != nil { standUpNow() }
-        simulation.attend(point, turns: turning)
+        attendPoint = point
+        if let point, turning, posture.isStanding, goal == nil, simulation.homeTrip == .none {
+            simulation.rest(1e5, facing: (point - simulation.locomotion.position).angle)
+        }
         return true
     }
 
@@ -251,158 +352,649 @@ public final class CorgiPet: SimulatedPet {
     public func drinkNow() {
         thirsty = true
         if case .lapping = errand { return }
-        standUpNow()
         errand = .none
         startDrink()
     }
 
-    /// Puts him to sleep now, lying down (previews, tests).
+    /// Puts him to sleep now, lying flat (previews, tests, a nap during focus).
     public func sleepNow() {
-        simulation.force(.sleep)
-        restLinear = 1
-        look.rest = 1
-        still = 10
+        endGoal()
+        endErrand()
+        posture.snap(to: .sploot)
+        napCurled = false
+        setActivity(.nap, length: den == nil ? rng.range(40, 90) : rng.range(90, 240))
         mammalPose = makePose()
+    }
+
+    /// Curls up to sleep now (previews).
+    public func curlUpNow() {
+        endGoal()
+        posture.curlSide = rng.sign()
+        posture.snap(to: .curl)
+        napCurled = true
+        setActivity(.nap, length: 120)
+        mammalPose = makePose()
+    }
+
+    /// Goes round in a little circle and curls up to sleep (previews).
+    public func napCurledNow() {
+        posture.snap(to: .stand)
+        startNap(curled: true)
+    }
+
+    /// Sits down to watch the pointer (previews).
+    public func watchNow() { start(.watch) }
+
+    /// Lies down flat now, with the whole movement (previews, tests).
+    public func lieDownNow() { start(.sploot) }
+
+    /// Gets up (with the movement) and stands looking about (previews, tests).
+    public func getUpNow() { start(.idle) }
+
+    /// Walks (or trots, or runs) to `point` and stands there (previews, tests).
+    public func goTo(_ point: Vec2, pace: Double? = nil, run: Bool = false) {
+        setActivity(.sent, length: 60)
+        let L = simulation.settings.length
+        let area = simulation.world.areas.first(where: { $0.contains(point) }) ?? simulation.world.areas.first
+        go(to: area.map { $0.insetBy(min(0.6 * L, $0.width / 3, $0.height / 3)).clamp(point) } ?? point,
+           pace: pace ?? tuning.walkPace, run: run)
     }
 
     /// Starts zoomies now (previews, tests).
     public func zoomiesNow() {
-        standUpNow()
-        startZoomies()
+        posture.snap(to: .stand)
+        start(.zoomies)
+    }
+
+    // MARK: Senses
+
+    /// The pointer, smoothed (he doesn't react to every jitter), while the
+    /// "follow the pointer" setting is on and it is on his display.
+    private func sense(_ input: CursorInput?, _ dt: Double) {
+        let usable = followPointer && simulation.homeTrip == .none && (input?.onSameDisplay ?? false)
+        guard usable, let c = input else {
+            pointer = nil
+            pointerInput = nil
+            return
+        }
+        pointer = pointer.map { GMath.damp($0, c.position, rate: 4, dt: dt) } ?? c.position
+        pointerInput = c
+        // The pointer stopping after moving about: sometimes a puzzled tilt.
+        if pointerWasMoving, !c.isMoving, [.watch, .idle].contains(activityNow), tiltTime <= 0,
+           pointer!.distance(to: head) < 6 * simulation.settings.length, rng.chance(0.45) {
+            tiltTime = 1.4
+            tiltSide = rng.sign()
+        }
+        pointerWasMoving = c.isMoving
+    }
+
+    // MARK: Mind
+
+    private var canMove: Bool { posture.isStanding && stretchTime == nil && shakeTime == nil && bowHold <= 0 }
+
+    private func setActivity(_ a: Activity, length: Double) {
+        activityNow = a
+        actTime = 0
+        actLength = length
+    }
+
+    private func think(_ dt: Double) {
+        updateNeeds(dt)
+        herdCooldown -= dt
+        followCooldown -= dt
+        zoomCooldown -= dt
+        turnCooldown -= dt
+        tiltTime = max(0, tiltTime - dt)
+        actTime += dt
+
+        guard simulation.homeTrip == .none else {
+            activityNow = .trip
+            return
+        }
+        if activityNow == .trip {
+            // Back from a trip (or walked in on a new desktop): a look round.
+            stopHere()
+            setActivity(.idle, length: rng.range(1.5, 3))
+            return
+        }
+        if errand != .none {
+            activityNow = .errand
+            return
+        }
+        // The simulation wandering off on its own (looking about like a
+        // lizard, a stroll it picked): he decides that, not it.
+        if goal == nil, !goalPending, activityNow != .zoomies,
+           [BehaviourState.look, .walk, .run, .curious, .sleep, .waking].contains(simulation.state) {
+            simulation.rest(1e5)
+        }
+        if activityNow != .sent { reactToPointer(dt) }
+
+        let L = simulation.settings.length
+        switch activityNow {
+        case .idle:
+            if actTime > actLength { decide() }
+        case .sniff:
+            if sniffStop > 0 {
+                sniffStop -= dt
+                if sniffStop <= 0 { nextSniffLeg() }
+            } else if goal == nil, !goalPending {
+                sniffLegs -= 1
+                if sniffLegs <= 0 { setActivity(.idle, length: rng.range(1.5, 3.5)) } else { sniffStop = rng.range(1.2, 2.6) }
+            } else if goalIssued {
+                sniffNext -= dt
+                if sniffNext <= 0 {
+                    stopHere()
+                    sniffStop = rng.range(1.0, 2.4)
+                    sniffLegs += 1  // the stop doesn't count as a leg
+                }
+            }
+        case .watch:
+            updateWatch(dt)
+        case .herd:
+            updateHerd(dt)
+        case .follow:
+            if goal == nil, !goalPending { start(.watch) }
+            if let p = pointer, let g = goal, p.distance(to: g) > 2.5 * L { follow(p) }
+        case .sploot:
+            if actTime > actLength {
+                if needs.energy < 0.45 || rng.chance(0.25) { start(.nap) } else { decide() }
+            }
+        case .nap:
+            if actTime > actLength { wakeUp() }
+        case .settle:
+            if goal == nil, !goalPending {
+                if let next = settleTurns.first {
+                    settleTurns.removeFirst()
+                    go(to: next, pace: 0.7 * tuning.walkPace)
+                } else {
+                    posture.request(.curl)
+                    napCurled = true
+                    setActivity(.nap, length: den == nil ? rng.range(30, 100) : rng.range(80, 240))
+                }
+            }
+        case .zoomies:
+            if !zoomLap, canMove, actTime > 0.75 {
+                zoomLap = true
+                runZoomiesLap()
+            } else if zoomLap, actTime > 1.5, !simulation.isRunningLap, simulation.state != .run {
+                needs.heat = 1
+                needs.boredom = 0
+                stopHere()
+                start(.sploot)
+            }
+        case .sent:
+            if goal == nil, !goalPending { setActivity(.idle, length: rng.range(2, 4)) }
+        case .errand, .trip:
+            setActivity(.idle, length: 1)
+        }
+    }
+
+    private func updateNeeds(_ dt: Double) {
+        let L = simulation.settings.length
+        let pace = simulation.locomotion.speed / max(L * simulation.settings.speedMultiplier, 1e-6)
+        let down = posture.shape.restFront > 0.5 || abs(posture.shape.curl) > 0.5
+        let asleep = activityNow == .nap && down
+        var n = needs
+        if asleep { n.energy += 0.012 * dt } else if down { n.energy += 0.006 * dt } else if pace < 0.1 { n.energy += 0.0015 * dt } else {
+            n.energy -= (0.003 + 0.005 * pace) * dt
+        }
+        n.heat += (pace > 2.3 ? 0.08 : pace > 1.6 ? 0.025 : 0) * dt - (down ? 0.05 : 0.012) * dt
+        n.thirst += (0.0015 + 0.004 * n.heat) * dt
+        switch activityNow {
+        case .herd, .zoomies, .follow: n.boredom -= 0.06 * dt
+        case .sniff: n.boredom -= 0.02 * dt; n.curiosity -= 0.035 * dt
+        case .errand: n.boredom -= 0.04 * dt
+        case .nap: n.boredom -= 0.01 * dt
+        default: n.boredom += (pointerInput?.isMoving == true ? -0.01 : 0.008) * dt
+        }
+        if activityNow != .sniff { n.curiosity += (asleep ? 0.002 : 0.006) * dt }
+        n.energy = GMath.clamp(n.energy, 0, 1)
+        n.heat = GMath.clamp(n.heat, 0, 1)
+        n.thirst = GMath.clamp(n.thirst, 0, 1)
+        n.boredom = GMath.clamp(n.boredom, 0, 1)
+        n.curiosity = GMath.clamp(n.curiosity, 0, 1)
+        needs = n
+    }
+
+    /// Picks what to do next from how he feels.
+    private func decide() {
+        let n = needs
+        if den != nil, (thirsty || n.thirst > 0.6), (den?.water ?? 0) > 0.05 {
+            startDrink()
+            return
+        }
+        var options: [(Activity, Double)] = [
+            (.idle, 0.3),
+            (.sniff, 0.15 + n.curiosity * 1.1 * (0.3 + n.energy)),
+            (.sploot, 0.12 + n.heat * 1.6 + n.boredom * 0.5 + (1 - n.energy) * 0.4),
+            (.nap, pow(1 - n.energy, 2) * 2.4 + (den != nil ? 0.25 : 0)),
+        ]
+        if den == nil, zoomCooldown <= 0, n.energy > 0.7, n.boredom > 0.45, posture.isStanding { options.append((.zoomies, 1.3)) }
+        if den != nil { options.append((.errand, 0.1 + n.boredom * n.energy * 1.4)) }
+        if let p = pointer, p.distance(to: head) < 7 * simulation.settings.length { options.append((.watch, 0.35 + 0.3 * n.boredom)) }
+        let weights = options.map { pow(max($0.1, 0), 1.5) }
+        var pick = rng.range(0, weights.reduce(0, +))
+        for (i, w) in weights.enumerated() {
+            pick -= w
+            if pick <= 0 || i == weights.count - 1 {
+                if options[i].0 == .errand { startToy() } else { start(options[i].0) }
+                return
+            }
+        }
+    }
+
+    private func start(_ a: Activity) {
+        let L = simulation.settings.length
+        switch a {
+        case .idle:
+            standUp()
+            stopHere()
+            setActivity(.idle, length: rng.range(2, 5))
+        case .sniff:
+            standUp()
+            sniffLegs = Int(rng.range(1, 3.99))
+            setActivity(.sniff, length: 60)
+            nextSniffLeg()
+        case .watch:
+            standUp()
+            stopHere()
+            watchSeated = false
+            watchMisaligned = 0
+            setActivity(.watch, length: rng.range(10, 24))
+        case .herd:
+            standUp()
+            herdSide = rng.sign()
+            if let p = pointer { herdAngle = (simulation.locomotion.position - p).angle }
+            nipTimer = rng.range(2.5, 4.5)
+            nipping = false
+            goalRefresh = 0
+            setActivity(.herd, length: rng.range(7, 15))
+        case .follow:
+            if let p = pointer { standUp(); setActivity(.follow, length: 30); follow(p) }
+        case .sploot:
+            endGoal()
+            simulation.rest(1e5)
+            posture.request(.sploot)
+            setActivity(.sploot, length: rng.range(12, 35) * (1 + needs.heat))
+        case .nap:
+            startNap(curled: posture.to == .stand && rng.chance(0.35))
+        case .zoomies:
+            standUp()
+            endGoal()
+            simulation.rest(1e5)
+            zoomLap = false
+            bowHold = 0.7
+            zoomCooldown = rng.range(tuning.zoomiesEvery.0, tuning.zoomiesEvery.1)
+            setActivity(.zoomies, length: 30)
+        case .settle, .errand, .trip, .sent:
+            setActivity(a, length: 5)
+        }
+    }
+
+
+    private func startNap(curled: Bool) {
+        let L = simulation.settings.length
+        endGoal()
+        if curled {
+            // Curled up: round in a little circle first (a dog settling in).
+            let c = simulation.locomotion.position, a0 = simulation.locomotion.heading, side = rng.sign()
+            let r = 0.3 * L
+            let centre = c + Vec2.fromAngle(a0 + side * .pi / 2) * r
+            settleTurns = (1...4).map { i in centre + Vec2.fromAngle(a0 - side * .pi / 2 + side * Double(i) * .pi / 2) * r }
+            posture.curlSide = -side
+            setActivity(.settle, length: 20)
+        } else {
+            simulation.rest(1e5)
+            posture.request(.sploot)
+            napCurled = false
+            setActivity(.nap, length: den == nil ? rng.range(25, 90) : rng.range(80, 240))
+        }
+    }
+
+    private func wakeUp() {
+        standUp()
+        if rng.chance(0.7) { pendingFlourishes.append(.stretch) }
+        if rng.chance(0.55) { pendingFlourishes.append(.shake) }
+        stopHere()
+        setActivity(.idle, length: rng.range(1.5, 3))
+    }
+
+    private func standUp() {
+        if posture.to != .stand { posture.request(.stand) }
+    }
+
+    /// The pointer: herd it when it moves about near him, go after it when it
+    /// settles far away; a moving pointer close by may wake him.
+    private func reactToPointer(_ dt: Double) {
+        guard let p = pointer, let input = pointerInput else { return }
+        let L = simulation.settings.length
+        let d = p.distance(to: head)
+        let lively = input.speed > 0.7 * L
+        switch activityNow {
+        case .nap:
+            if lively, d < 1.6 * L, rng.chance(dt * 0.4) { wakeUp() }
+        case .idle, .watch, .sniff, .sploot:
+            let keen = (0.2 + 0.6 * needs.boredom + 0.5 * needs.energy) * (activityNow == .sploot ? 0.35 : 1)
+            if lively, d < 6 * L, herdCooldown <= 0, needs.energy > 0.3, rng.chance(dt * keen) {
+                start(.herd)
+            } else if !lively, input.stillTime > 1.2, d > 4.5 * L, d < 30 * L, followCooldown <= 0,
+                      activityNow != .sploot || needs.boredom > 0.5, rng.chance(dt * 0.35) {
+                followCooldown = rng.range(15, 40)
+                start(.follow)
+            }
+        default:
+            break
+        }
+    }
+
+    private func follow(_ p: Vec2) {
+        let L = simulation.settings.length
+        let from = simulation.locomotion.position
+        let far = from.distance(to: p) > 8 * L
+        go(to: p + (from - p).normalized(or: Vec2(0, -1)) * (1.4 * L), pace: far ? tuning.trotPace : tuning.walkPace)
+    }
+
+    private func updateWatch(_ dt: Double) {
+        guard let p = pointer else {
+            if actTime > 3 { decide() }
+            return
+        }
+        let from = simulation.locomotion.position
+        let dir = bodyDirection
+        let off = abs(dir.signedAngle(to: p - from))
+        if !watchSeated {
+            if posture.isStanding {
+                if off > 0.3, turnCooldown <= 0 {
+                    simulation.rest(1e5, facing: (p - from).angle)
+                    turnCooldown = 0.9
+                } else if off <= 0.3 || actTime > 1.5 {
+                    posture.request(.sit)
+                    watchSeated = true
+                }
+            }
+        } else {
+            // Turned well away from him for a while: up, turn round, sit again.
+            watchMisaligned = off > 1.0 ? watchMisaligned + dt : 0
+            if watchMisaligned > 1.2 {
+                posture.request(.stand)
+                watchSeated = false
+                watchMisaligned = 0
+                actTime = min(actTime, 2)
+            }
+        }
+        // Nothing happening: bored, he lies down.
+        if let input = pointerInput, input.stillTime > actLength {
+            needs.boredom = min(1, needs.boredom + 0.2)
+            start(.sploot)
+        }
+    }
+
+    private func updateHerd(_ dt: Double) {
+        guard let p = pointer, let input = pointerInput else {
+            start(.idle)
+            return
+        }
+        let L = simulation.settings.length
+        if input.stillTime > 1.4 || actTime > actLength {
+            herdCooldown = rng.range(20, 60) * (1.4 - needs.energy)
+            start(.watch)
+            return
+        }
+        herdAngle += herdSide * 0.85 * dt
+        if nipping {
+            if goal == nil, !goalPending {
+                nipping = false
+                bowHold = rng.chance(0.4) ? 0.45 : 0
+            }
+            return
+        }
+        nipTimer -= dt
+        let from = simulation.locomotion.position
+        if nipTimer <= 0 {
+            // A quick dash at its heels, then back to circling.
+            nipTimer = rng.range(3, 6)
+            nipping = true
+            go(to: p + (from - p).normalized(or: Vec2(1, 0)) * (0.35 * L), pace: tuning.runPace, run: true)
+            return
+        }
+        goalRefresh -= dt
+        if goalRefresh <= 0 {
+            goalRefresh = 0.35
+            let target = p + Vec2.fromAngle(herdAngle) * (1.5 * L)
+            if goal.map({ $0.distance(to: target) > 0.3 * L }) ?? true {
+                go(to: target, pace: tuning.trotPace)
+            }
+        }
+    }
+
+    private func nextSniffLeg() {
+        let L = simulation.settings.length
+        let from = simulation.locomotion.position
+        let a = simulation.locomotion.heading + rng.range(-1.1, 1.1)
+        var to = from + Vec2.fromAngle(a) * (rng.range(1.5, 4) * L)
+        if let area = simulation.world.areas.first(where: { $0.contains(from) }) ?? simulation.world.areas.first {
+            to = area.insetBy(min(0.8 * L, area.width / 3, area.height / 3)).clamp(to)
+        }
+        sniffNext = rng.range(1.2, 2.8)
+        go(to: to, pace: 0.85 * tuning.walkPace)
+    }
+
+    private func runZoomiesLap() {
+        let sim = simulation
+        let L = sim.settings.length
+        let c = sim.locomotion.position, a0 = sim.locomotion.heading
+        // A figure of eight beside where he stood.
+        let r = rng.range(1.3, 2.0) * L
+        let side = rng.sign()
+        var pts: [Vec2] = []
+        for loop in [side, -side] {
+            let centre = c + Vec2.fromAngle(a0 + loop * .pi / 2) * r
+            let start = a0 - loop * .pi / 2
+            for i in 1...6 { pts.append(centre + Vec2.fromAngle(start + loop * Double(i) * (2 * .pi / 6)) * r) }
+        }
+        sim.runLap(pts)
+    }
+
+    // MARK: Moving
+
+    private func go(to target: Vec2, pace: Double, run: Bool = false) {
+        // Somewhere he can stand (a point off the edge would end the walk at once).
+        let L = simulation.settings.length
+        let from = simulation.locomotion.position
+        var p = target
+        if let area = simulation.world.areas.first(where: { $0.contains(target) })
+            ?? simulation.world.areas.first(where: { $0.contains(from) }) ?? simulation.world.areas.first {
+            p = area.insetBy(min(0.35 * L, area.width / 4, area.height / 4)).clamp(target)
+        }
+        goal = p
+        goalPace = pace
+        goalRun = run
+        goalIssued = false
+        goalPending = true
+        if canMove { issueGoal() } else { standUp() }
+    }
+
+    private func issueGoal() {
+        guard let g = goal else { goalPending = false; return }
+        if !goalIssued || ![BehaviourState.walk, .run].contains(simulation.state) { goalAge = 0 }
+        simulation.errand(to: g, run: goalRun, pace: goalPace)
+        goalPending = false
+        goalIssued = true
+    }
+
+    private func endGoal() {
+        goal = nil
+        goalPending = false
+        goalIssued = false
+        simulation.endErrand()
+    }
+
+    /// Stops where he is, facing `heading` (or as he is).
+    private func stopHere(facing heading: Double? = nil) {
+        endGoal()
+        if simulation.homeTrip == .none { simulation.rest(1e5, facing: heading) }
+    }
+
+    private func checkArrival() {
+        guard goalIssued, let g = goal, simulation.homeTrip == .none else { return }
+        let L = simulation.settings.length
+        goalAge += 1.0 / 60
+        let walking = [BehaviourState.walk, .run, .grip].contains(simulation.state) || goalAge < 0.4
+        if simulation.locomotion.position.distance(to: g) < 0.25 * L || !walking {
+            stopHere()
+        }
+    }
+
+    private func leaveForTrip() {
+        endGoal()
+        endErrand()
+        posture.snap(to: .stand)
+        stretchTime = nil
+        shakeTime = nil
+        pendingFlourishes = []
+        bowHold = 0
+        activityNow = .trip
+        simulation.isPaused = userPaused
+    }
+
+    private func updateFlourishes(_ dt: Double) {
+        if stretchTime == nil, shakeTime == nil, posture.isStanding, !pendingFlourishes.isEmpty {
+            switch pendingFlourishes.removeFirst() {
+            case .stretch: stretchTime = 0
+            case .shake: shakeTime = 0
+            }
+        }
+        if let t = stretchTime { stretchTime = t + dt < 1.7 ? t + dt : nil }
+        if let t = shakeTime { shakeTime = t + dt < 0.95 ? t + dt : nil }
     }
 
     // MARK: Body
 
-    private static let moving: Set<BehaviourState> = [.walk, .run, .follow, .approach, .startle, .climb, .hide]
+    /// Which way the body points (neck ahead of the middle), smoothed.
+    private var bodyDirection: Vec2 { Vec2.fromAngle(bodyAngle ?? rawBody().angle) }
 
-    private var wantsToMove: Bool {
-        simulation.behaviour.target != nil || Self.moving.contains(simulation.state) || simulation.homeTrip.isInDoorway
-            || simulation.homeTrip == .toDoor || simulation.isRunningLap
-    }
-
-    private func standUpNow() {
-        restLinear = 0
-        look.rest = 0
-        gettingUp = false
-        simulation.isPaused = userPaused
+    /// The simulation's body direction and how much its back bends (limited).
+    private func rawBody() -> (angle: Double, bend: Double) {
+        let spine = simulation.spine
+        let neck = spine.sample(at: 0.2).point, mid = spine.sample(at: 0.55).point
+        let dir = (neck - mid).normalized(or: simulation.locomotion.forward)
+        let back = (mid - spine.sample(at: 0.95).point).normalized(or: dir)
+        return (dir.angle, GMath.clamp(back.signedAngle(to: dir), -tuning.maxBend, tuning.maxBend))
     }
 
     private func updateBody(_ dt: Double) {
         let sim = simulation
         let L = sim.settings.length
-        let state = sim.state
         let speed = sim.locomotion.speed
-        let movingNow = speed > 0.05 * L
-        still = movingNow ? 0 : still + dt
-
-        if state != lastState {
-            if state == .walk { bouncy = rng.chance(tuning.bouncyChance) }
-            if lastState == .sleep || lastState == .waking, !Self.moving.contains(state) || state == .walk {
-                if rng.chance(0.7) { stretchTime = 0 }
-            }
-            if lastState == .run || zooming { pant = 1 }
-            lastState = state
-        }
-        if zooming, !sim.isRunningLap, state != .run {
-            zooming = false
-            pant = 1
-            if rng.chance(0.5) { bowHold = 0.8 }  // and one more bow: again?
-        }
-
-        // Lying down when resting for a while (always to sleep), getting up
-        // before walking off (the simulation waits for it).
-        let doorway = sim.homeTrip != .none
-        let lie = !doorway && errand == .none && !zooming && (state == .sleep
-            || (state == .idle && still > tuning.lieDownAfter && sim.behaviour.attendPoint == nil))
-        let wantRest = lie && meshPainter?.rig.rest != nil || (lie && meshPainter == nil)
-        if wantRest && !wantsToMove {
-            restLinear = min(1, restLinear + dt / 0.95)
+        let pace = speed / max(L * sim.settings.speedMultiplier, 1e-6)
+        let shape = posture.shape
+        let (rawAngle, rawBend) = rawBody()
+        if let a = bodyAngle {
+            bodyAngle = a + GMath.wrapAngle(rawAngle - a) * (1 - exp(-dt * 7))
         } else {
-            let quick = state == .startle || state == .notice ? 3.5 : 1.25
-            restLinear = max(0, restLinear - dt * quick)
-            if restLinear == 0, look.rest > 0, wantsToMove == false, rng.chance(0.4) { stretchTime = 0 }
+            bodyAngle = rawAngle
         }
-        let holding = restLinear > 0.06 && wantsToMove
-        if holding != gettingUp {
-            gettingUp = holding
-            sim.isPaused = userPaused || gettingUp
-        }
-        look.rest = GMath.easeInOut(restLinear)
+        bendSmooth = GMath.damp(bendSmooth, rawBend, rate: 2.5, dt: dt)
+        look.restFront = shape.restFront
+        look.restRear = shape.restRear
+        look.legOut = shape.legOut
+        look.sit = shape.sit
+        look.curl = shape.curl
 
-        // Steps: quick little ones, phase from the distance covered, so the
-        // feet never slide.
-        let run = state == .run || zooming
-        let cycle = tuning.cycle * (run ? 1.7 : 1) * L
+        // Steps, phased by the distance covered so the feet never slide. A
+        // gallop takes longer strides.
+        let galloping = pace > 2.3
+        let cycle = tuning.cycle * (galloping ? 1.8 : pace > 1.6 ? 1.3 : 1) * L
         stepPhase += 2 * .pi * speed * dt / cycle
         let wantSteps = GMath.smoothstep(0.02 * L, 0.25 * L, speed) * (1 - look.rest)
         stepAmount = GMath.damp(stepAmount, wantSteps, rate: 8, dt: dt)
-        look.stride = run ? 0.13 : 0.085
+        look.stride = galloping ? 0.13 : pace > 1.6 ? 0.1 : 0.085
         for leg in LegID.allCases {
-            // Trot: diagonal pairs together; the hind pair a touch behind.
+            // Diagonal pairs together; the hind pair a touch behind.
             let off = (leg.diagonalGroup == 0 ? 0 : Double.pi) + (leg.isFront ? 0 : 0.35)
             let phase = stepPhase + off
             look.legSwing[leg.rawValue] = sin(phase) * stepAmount
             look.legLift[leg.rawValue] = max(0, cos(phase)) * stepAmount
         }
-        // The waddle: the rump swings to the side of the hind leg that is
-        // planted, once per step cycle; a run has less of it.
-        let wantWiggle = (run ? 0.45 : 1) * GMath.smoothstep(0.02 * L, 0.2 * L, speed) * (1 - look.rest)
-        wiggleAmount = GMath.damp(wiggleAmount, wantWiggle, rate: 6, dt: dt)
-        // Bounce: a bouncy trot or a gallop.
-        let wantBounce = ((bouncy && state == .walk) || run) && movingNow ? 1.0 : 0.0
+        // The waddle is a walk thing: at a trot the back is steadier, at a
+        // gallop it hardly swings (he bounds instead).
+        let wantWiggle = GMath.smoothstep(0.02 * L, 0.2 * L, speed) * (1 - GMath.smoothstep(1.35, 2.3, pace)) * (1 - look.rest)
+        wiggleAmount = GMath.damp(wiggleAmount, max(wantWiggle, galloping ? 0.08 : 0), rate: 4, dt: dt)
+        let wantBounce = speed > 0.05 * L ? (galloping ? 1.0 : pace > 1.6 ? 0.45 : 0) : 0
         bounceAmount = GMath.damp(bounceAmount, wantBounce, rate: 5, dt: dt)
-        look.bounce = bounceAmount * abs(sin(stepPhase)) * (run ? 1 : 0.8)
+        look.bounce = bounceAmount * abs(sin(stepPhase))
 
-        // Breathing: slow and deep asleep, quicker on the move, a pant after
-        // a run.
-        pant = max(0, pant - dt / 9)
-        let (period, depth): (Double, Double) = switch state {
-        case .sleep: (4.6, 0.055)
-        case .idle, .watch, .look, .attend: (3.1, 0.032)
-        case .walk, .follow, .approach: (1.7, 0.03)
-        case .run, .startle, .pounce: (0.9, 0.028)
-        default: (2.4, 0.03)
-        }
-        breathPeriod = GMath.damp(breathPeriod, pant > 0.2 ? 0.45 : period, rate: 1.5, dt: dt)
-        breathDepth = GMath.damp(breathDepth, pant > 0.2 ? 0.026 : depth, rate: 1.5, dt: dt)
+        // Breathing: slow and deep asleep, quicker on the move, a pant when warm.
+        let asleep = activityNow == .nap && (look.rest > 0.9 || abs(look.curl) > 0.9)
+        let (period, depth): (Double, Double) = asleep ? (4.6, 0.055)
+            : galloping ? (0.9, 0.028) : pace > 1.6 ? (1.2, 0.028) : speed > 0.05 * L ? (1.7, 0.03) : (3.0, 0.032)
+        let panting = needs.heat > 0.4 && !asleep
+        breathPeriod = GMath.damp(breathPeriod, panting ? 0.45 : period, rate: 1.5, dt: dt)
+        breathDepth = GMath.damp(breathDepth, panting ? 0.026 : depth, rate: 1.5, dt: dt)
         breathPhase += 2 * .pi * dt / breathPeriod
         // A breath fills quicker than it empties.
         let s = sin(breathPhase)
         look.breath = s > 0 ? pow(s, 0.8) : -pow(-s, 1.25)
         look.breathDepth = breathDepth
-        if state == .sleep, look.rest > 0.9, den != nil {
+        if asleep, den != nil {
             if s > 0.3, lastBreathSign < 0 { snores &+= 1 }
             lastBreathSign = s > 0.3 ? 1 : (s < -0.3 ? -1 : lastBreathSign)
         }
 
-        // The head follows where the simulation looks (the pointer, things
-        // of interest), smoothly and within the neck's reach; lying down it
-        // rests along the body.
+        // The head: toward what he is interested in, smoothly and within
+        // the neck's reach (less lying down; tucked in curled up). A big
+        // turn standing still turns the whole dog instead.
         let neck = sim.spine.sample(at: 0.2).point
-        let dir = (neck - sim.spine.sample(at: 0.6).point).normalized(or: sim.locomotion.forward)
-        let looking = Vec2.fromAngle(sim.locomotion.heading + sim.headTurn)
-        var want = dir.signedAngle(to: looking)
-        if case .lapping = errand, let d = den { want = dir.signedAngle(to: d.bowl - neck) }
-        want = GMath.clamp(want, -0.6, 0.6) * (1 - 0.6 * look.rest)
-        headAngle += (want - headAngle) * (1 - exp(-dt * 9))
+        let dir = bodyDirection
+        var want = 0.0
+        var raw = 0.0
+        let sniffing = activityNow == .sniff && sniffStop > 0
+        if case .lapping = errand, let d = den {
+            want = dir.signedAngle(to: d.bowl - neck)
+        } else if sniffing {
+            want = 0.35 * sin(time * 2.3)
+        } else if let target = attendPoint ?? (activityNow == .nap ? nil : pointer),
+                  target.distance(to: neck) < 9 * L || activityNow == .watch || activityNow == .herd {
+            raw = dir.signedAngle(to: target - neck)
+            want = raw
+        }
+        if abs(look.curl) > 0.05 { want = -look.curl * 0.9 }
+        let lying = look.rest > 0.3
+        let limit = abs(look.curl) > 0.05 ? 0.95 : (lying ? 0.32 : tuning.headLimit)
+        headWant = GMath.clamp(want, -limit, limit)
+        headAngle = GMath.damp(headAngle, headWant, rate: 5, dt: dt)
+        if abs(raw) > 0.95, posture.isStanding, goal == nil, turnCooldown <= 0,
+           [.idle, .watch].contains(activityNow), let target = attendPoint ?? pointer {
+            sim.rest(1e5, facing: (target - sim.locomotion.position).angle)
+            turnCooldown = 1.2
+        }
+        look.headTilt = GMath.damp(look.headTilt, tiltTime > 0.2 ? tiltSide : 0, rate: 7, dt: dt)
+        let wantDrop = sniffing ? 0.75 : 0.0
+        if errand == .none { look.headDrop = GMath.damp(look.headDrop, wantDrop, rate: 6, dt: dt) }
 
-        // Play bow: before a pounce at the pointer (the crouch), and before zoomies.
+        // Play bow: before zoomies, after a nip, and the stretch on getting up.
         bowHold = max(0, bowHold - dt)
-        let wantBow = max(sim.behaviour.pounceWiggle > 0.05 ? 1 : 0, bowHold > 0 ? 1 : 0) * (1 - look.rest)
-        bow = GMath.damp(bow, wantBow, rate: 7, dt: dt)
-        look.bow = bow
-
-        // A long stretch after getting up.
+        var wantBow = bowHold > 0 ? 1.0 : 0.0
         if let t = stretchTime {
-            let u = t / 1.6
+            // Front down, rump up, a long reach forward, then up again.
+            let u = t / 1.7
+            wantBow = sin(.pi * min(1, u * 1.4)) * (u < 0.72 ? 1 : 0)
             look.stretch = u < 1 ? sin(.pi * u) : 0
-            stretchTime = u < 1 ? t + dt : nil
         } else {
             look.stretch = GMath.damp(look.stretch, 0, rate: 6, dt: dt)
         }
+        bow = GMath.damp(bow, wantBow * (1 - look.rest), rate: 7, dt: dt)
+        look.bow = bow
+        // A shake-off: a quick twist back and forth, dying away.
+        if let t = shakeTime {
+            let u = t / 0.95
+            look.shake = 0.2 * sin(2 * .pi * 6.5 * t) * sin(.pi * u)
+        } else {
+            look.shake = 0
+        }
 
-        // Dreams: now and then the paws twitch in his sleep.
-        if state == .sleep, look.rest > 0.9 {
+        // Dreams: now and then the paws twitch in his sleep (lying flat).
+        if asleep, look.rest > 0.9 {
             twitchTimer -= dt
             if twitchTimer <= 0, twitchLeft <= 0 {
                 twitchLeft = rng.range(0.8, 1.6)
@@ -416,40 +1008,45 @@ public final class CorgiPet: SimulatedPet {
             let on = twitchLeft > 0 ? twitchLegs[i] * GMath.smoothstep(0, 0.2, twitchLeft) : 0
             look.twitch[i] = on * 0.2 * sin(time * 2 * .pi * (8 + Double(i)) + Double(i))
         }
-
-        // Zoomies, now and then, out on the desktop when nothing else is on.
-        if den == nil, sim.homeTrip == .none, !zooming {
-            zoomTimer -= dt * sim.settings.speedMultiplier / tuning.speedFactor
-            if zoomTimer <= 0 {
-                zoomTimer = rng.range(tuning.zoomiesEvery.0, tuning.zoomiesEvery.1)
-                zoomPending = rng.chance(0.55)
-            }
-            if zoomPending, [.idle, .look].contains(state), !sim.behaviour.attention.isEngaged, look.rest < 0.05 {
-                zoomPending = false
-                startZoomies()
-            }
-        }
-    }
-
-    private func startZoomies() {
-        let sim = simulation
-        let L = sim.settings.length
-        let c = sim.locomotion.position, a0 = sim.locomotion.heading
-        // A figure of eight beside where it stands.
-        let r = rng.range(1.3, 2.0) * L
-        let side = rng.sign()
-        var pts: [Vec2] = []
-        for loop in [side, -side] {
-            let centre = c + Vec2.fromAngle(a0 + loop * .pi / 2) * r
-            let start = a0 - loop * .pi / 2
-            for i in 1...6 { pts.append(centre + Vec2.fromAngle(start + loop * Double(i) * (2 * .pi / 6)) * r) }
-        }
-        bowHold = 0.7
-        zooming = true
-        sim.runLap(pts)
     }
 
     // MARK: The den
+
+    private func startDrink() {
+        guard let d = den else { return }
+        let L = simulation.settings.length
+        let from = simulation.locomotion.position
+        // Stand by the bowl, on his side of it, with his muzzle over the water
+        // (the simulation steers the head end; the snout is a little ahead).
+        let snout = meshPainter?.snout(mammalPose) ?? mammalPose.frame(at: 0).point
+        let ahead = GMath.clamp(snout.distance(to: from), 0.04 * L, 0.2 * L)
+        let spot = d.bowl + (from - d.bowl).normalized(or: Vec2(-1, 0)) * max(ahead - 0.6 * d.bowlRadius, 0.02 * L)
+        errand = .toBowl
+        activityNow = .errand
+        go(to: spot, pace: tuning.walkPace)
+    }
+
+    private func startToy() {
+        guard let d = den else { start(.idle); return }
+        let L = simulation.settings.length
+        errand = .toToy(carry: rng.chance(0.5))
+        activityNow = .errand
+        go(to: d.toy - (d.toy - simulation.locomotion.position).normalized() * (0.1 * L), pace: tuning.walkPace)
+    }
+
+    private func endErrand() {
+        if den?.toyHeld == true {
+            den?.toyHeld = false
+            den?.toy = (meshPainter?.snout(mammalPose) ?? mammalPose.frame(at: 0).point)
+        }
+        errand = .none
+    }
+
+    private func finishErrand(idle seconds: Double) {
+        endErrand()
+        stopHere()
+        setActivity(.idle, length: seconds)
+    }
 
     private func updateDen(_ dt: Double) {
         guard var d = den else { return }
@@ -470,27 +1067,16 @@ public final class CorgiPet: SimulatedPet {
         }
         den = d
 
-        let state = sim.state
         let snout = meshPainter?.snout(mammalPose) ?? mammalPose.frame(at: 0).point
         switch errand {
         case .none:
-            guard sim.homeTrip == .none, state != .sleep, state != .waking else { return }
-            if thirsty, d.water > 0.05, [.idle, .look, .walk, .curious].contains(state) {
-                standUpNow()
+            // Thirsty after a trip out: a drink the next chance he gets.
+            if thirsty, d.water > 0.05, sim.homeTrip == .none, [.idle, .sniff, .watch, .sploot].contains(activityNow) {
                 startDrink()
-                return
-            }
-            toyTimer -= dt
-            if toyTimer <= 0, [.idle, .look].contains(state) {
-                toyTimer = rng.range(18, 45)
-                guard rng.chance(0.6) else { return }
-                standUpNow()
-                errand = .toToy(carry: rng.chance(0.45))
-                sim.errand(to: d.toy - (d.toy - sim.locomotion.position).normalized() * (0.1 * L))
             }
         case .toBowl:
-            if snout.distance(to: d.bowl) < d.bowlRadius * 0.4 || (sim.behaviour.target == nil && sim.locomotion.speed < 0.05 * L) {
-                sim.rest(30, facing: (d.bowl - sim.locomotion.position).angle)
+            if snout.distance(to: d.bowl) < d.bowlRadius * 0.4 || (goal == nil && !goalPending) {
+                stopHere(facing: (d.bowl - sim.locomotion.position).angle)
                 errand = .lapping(0)
             }
         case .lapping(var t):
@@ -508,20 +1094,20 @@ public final class CorgiPet: SimulatedPet {
             errand = .lapping(t)
             if t > 6.5 || d.water <= 0.02 {
                 thirsty = false
-                endErrand()
-                sim.rest(rng.range(1.5, 3))
+                needs.thirst = 0
+                finishErrand(idle: rng.range(1.5, 3))
             }
         case .toToy(let carry):
-            if snout.distance(to: d.toy) < 0.12 * L || sim.behaviour.target == nil {
+            if snout.distance(to: d.toy) < 0.12 * L || (goal == nil && !goalPending) {
                 if carry {
+                    // Brings it to the front of the den, sits and waits.
                     den?.toyHeld = true
                     let world = sim.world.areas.first ?? Rect(x: 0, y: 0, width: 4 * L, height: 3 * L)
-                    let spot = world.insetBy(0.6 * L).clamp(sim.locomotion.position
-                        + Vec2.fromAngle(rng.range(0, 2 * .pi)) * (rng.range(1.2, 2.2) * L))
+                    let spot = world.insetBy(0.6 * L).clamp(Vec2(world.center.x + rng.range(-0.4, 0.4) * L, world.minY + 0.6 * L))
                     errand = .carrying(spot)
-                    sim.errand(to: spot)
+                    go(to: spot, pace: tuning.walkPace)
                 } else {
-                    sim.rest(1.2, facing: (d.toy - sim.locomotion.position).angle)
+                    stopHere(facing: (d.toy - sim.locomotion.position).angle)
                     errand = .nudging(0)
                 }
             }
@@ -533,74 +1119,77 @@ public final class CorgiPet: SimulatedPet {
                 den?.toyVelocity = sim.locomotion.forward * (rng.range(0.9, 1.5) * L)
             }
             errand = .nudging(t)
-            if t > 1.0 { endErrand() }
-        case .carrying(let spot):
-            if sim.locomotion.position.distance(to: spot) < 0.2 * L || sim.behaviour.target == nil {
+            if t > 1.0 {
+                needs.boredom = max(0, needs.boredom - 0.3)
+                finishErrand(idle: rng.range(1, 2.5))
+            }
+        case .carrying:
+            if goal == nil, !goalPending {
+                stopHere(facing: -.pi / 2)
+                posture.request(.sit)
+                errand = .presenting(0)
+            }
+        case .presenting(var t):
+            t += dt
+            errand = .presenting(t)
+            look.headDrop = GMath.damp(look.headDrop, 0, rate: 6, dt: dt)
+            if t > 4.5 {
+                needs.boredom = max(0, needs.boredom - 0.4)
                 den?.toyHeld = false
                 den?.toy = snout + mammalPose.headDirection * (0.06 * L)
-                endErrand()
-                sim.rest(rng.range(1.5, 3))
+                finishErrand(idle: rng.range(1.5, 3))
             }
         }
         if case .lapping = errand {} else if case .nudging = errand {} else {
-            look.headDrop = GMath.damp(look.headDrop, 0, rate: 6, dt: dt)
             look.tongue = GMath.damp(look.tongue, 0, rate: 10, dt: dt)
         }
-    }
-
-    private func startDrink() {
-        guard let d = den else { return }
-        let L = simulation.settings.length
-        let from = simulation.locomotion.position
-        // Stand by the bowl, on his side of it, with his muzzle over the water
-        // (the simulation steers the head end; the snout is a little ahead).
-        let snout = meshPainter?.snout(mammalPose) ?? mammalPose.frame(at: 0).point
-        let ahead = GMath.clamp(snout.distance(to: from), 0.04 * L, 0.2 * L)
-        let spot = d.bowl + (from - d.bowl).normalized(or: Vec2(-1, 0)) * max(ahead - 0.6 * d.bowlRadius, 0.02 * L)
-        errand = .toBowl
-        simulation.errand(to: spot)
-    }
-
-    private func endErrand() {
-        if den?.toyHeld == true {
-            den?.toyHeld = false
-            den?.toy = (meshPainter?.snout(mammalPose) ?? mammalPose.frame(at: 0).point)
-        }
-        errand = .none
-        simulation.endErrand()
     }
 
     // MARK: Pose
 
     private static let centreTs: [Double] = stride(from: 0.0, through: 1.0, by: 0.05).map { $0 }
 
-    /// The simulated spine, straightened and wiggled into a dog's back.
+    /// A dog's back from the simulation's path: stiff (it bends evenly and
+    /// only so far), straight when lying flat, round when curled up, with
+    /// the rump wiggle and a shake-off on top.
     private func makePose() -> MammalPose {
         let sim = simulation
         let L = sim.settings.length
         let spine = sim.spine
         let neckT = 0.2
         let neck = spine.sample(at: neckT).point
-        let dir = (neck - spine.sample(at: 0.6).point).normalized(or: sim.locomotion.forward)
-        let pivot = neck - dir * (0.25 * L)
-        // Lying flat (the frog pose) the back is straight, whatever the
-        // simulation's curled-up spine says.
-        let stiffness = tuning.stiffness + (1 - tuning.stiffness) * 0.9 * look.rest
-        let wiggle = tuning.wiggle * wiggleAmount * sin(stepPhase + 0.35)
-        var centre: [(t: Double, point: Vec2)] = Self.centreTs.map { t in
-            let line = neck + dir * ((neckT - t) * L)
-            let bent = t <= neckT ? line : Vec2.lerp(spine.sample(at: t).point, line, stiffness)
-            return (t, bent)
+        let dir = bodyDirection
+        let curl = GMath.clamp(look.curl, -1, 1)
+        let bend = bendSmooth * (1 - 0.9 * look.rest) * (1 - abs(curl)) + curl * 2.7
+        var centre: [(t: Double, point: Vec2)] = []
+        var p = neck, tPrev = neckT
+        for t in Self.centreTs {
+            if t <= neckT {
+                centre.append((t, neck + dir * ((neckT - t) * L)))
+            } else {
+                let frac = ((tPrev + t) / 2 - neckT) / (1 - neckT)
+                p = p - dir.rotated(by: -bend * frac) * ((t - tPrev) * L)
+                tPrev = t
+                centre.append((t, p))
+            }
         }
         // The rump swings about the middle of the back; the shoulders give
         // a little the other way.
+        let pivot = neck - dir * (0.25 * L)
+        let wiggle = tuning.wiggle * wiggleAmount * sin(stepPhase + 0.35)
         if abs(wiggle) > 1e-5 {
             centre = centre.map { c in
                 let w = GMath.smoothstep(0.35, 0.95, c.t) - 0.25 * (1 - GMath.smoothstep(0.1, 0.45, c.t))
                 return (c.t, pivot + (c.point - pivot).rotated(by: wiggle * w))
             }
         }
-        return MammalPose(length: L, centre: centre, headDirection: dir.rotated(by: headAngle), look: look)
+        // A shake-off twists the body about its middle.
+        if abs(look.shake) > 1e-5 {
+            let middle = neck - dir * (0.35 * L)
+            centre = centre.map { c in (c.t, middle + (c.point - middle).rotated(by: look.shake * (c.t - 0.55) * 2.2)) }
+        }
+        let headDir = dir.rotated(by: headAngle - look.shake * 1.2)
+        return MammalPose(length: L, centre: centre, headDirection: headDir, look: look)
     }
 
     // MARK: Drawn fallback (no painting)

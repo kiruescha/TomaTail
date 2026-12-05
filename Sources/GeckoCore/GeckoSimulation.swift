@@ -444,8 +444,10 @@ public final class GeckoSimulation {
 
     /// Walks (or runs) straight to `point`, not distracted on the way (a
     /// dog to its water bowl). Call `endErrand` once it is there.
-    public func errand(to point: Vec2, run: Bool = false) {
-        behaviour.travel(to: world.nearestValidPoint(to: point, margin: 0.05 * settings.length), run: run,
+    /// `pace`: body lengths a second (nil: its usual walk or run).
+    public func errand(to point: Vec2, run: Bool = false, pace: Double? = nil) {
+        arrived = false  // (still true from wherever it last stopped)
+        behaviour.travel(to: world.nearestValidPoint(to: point, margin: 0.05 * settings.length), run: run, pace: pace,
                          context: context(), rng: &rng)
         stateChanged()
     }

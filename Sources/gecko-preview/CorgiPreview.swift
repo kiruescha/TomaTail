@@ -5,9 +5,13 @@ import GeckoRender
 
 // gecko-preview [output-dir] --corgi [--rig <mesh dir>]
 //   Leo, the painted corgi (Art/PaintedPets/leo/mesh, or --rig):
-//   sheet.png           – walking (waddle phases), bouncy trot, play bow,
-//                         zoomies, frog rest, asleep, lapping, toy
-//   <clip>/NNNN.png     – 30 fps frames: walk, zoomies, den-rest, lap, sleep
+//   sheet.png           – walking (waddle phases), play bow, zoomies,
+//                         lying down (halfway), frog rest, sitting, curled
+//                         up, asleep, lapping
+//   <clip>/NNNN.png     – 30 fps frames: walk, zoomies, lie-down (down and
+//                         up again), herding (a pointer circling near him),
+//                         watching (the pointer stops: he sits, tilts his
+//                         head), den-rest, lap, sleep, curl
 //                         (ffmpeg -framerate 30 -i <clip>/%04d.png …)
 //   prints the paint time per frame
 
@@ -58,19 +62,25 @@ func renderCorgiPreviews(to dir: URL) {
         c.followsCursor = false
         return c
     }
+    // A scripted pointer for the cursor clips (nil: none).
+    var pointerAt: ((Double) -> CursorInput?)?
+    var clock = 0.0
     func run(_ pet: CorgiPet, _ s: Double) {
         var t = 0.0
-        while t < s { pet.update(dt: 1.0 / 60, context: PetContext()); t += 1.0 / 60 }
+        while t < s {
+            pet.update(dt: 1.0 / 60, context: PetContext(cursor: pointerAt?(clock)))
+            t += 1.0 / 60
+            clock += 1.0 / 60
+        }
     }
 
     // Sheet.
     var shots: [(String, PetLayer, RGBA)] = []
     let walker = desktopCorgi(3)
-    walker.simulation.force(.walk)
+    walker.goTo(walker.simulation.locomotion.position + Vec2(400, 150))
     run(walker, 0.6)
     for i in 0..<4 {
         run(walker, 0.09)
-        if walker.simulation.state != .walk { walker.simulation.force(.walk); run(walker, 0.3) }
         shots.append(("walk \(i + 1)", walker.layers[0], desk))
     }
     let zoom = desktopCorgi(5)
@@ -80,13 +90,17 @@ func renderCorgiPreviews(to dir: URL) {
     run(zoom, 1.3)
     shots.append(("zoomies", zoom.layers[0], desk))
     let rester = denCorgi(7)
-    rester.simulation.force(.idle)
     run(rester, 0.3)
     shots.append(("standing", rester.layers[0], denColour))
-    rester.sleepNow()
-    rester.simulation.force(.idle)
-    run(rester, 2)
+    rester.lieDownNow()
+    run(rester, 0.6)
+    shots.append(("lying down", rester.layers[0], denColour))
+    run(rester, 1.6)
     shots.append(("frog rest", rester.layers[0], denColour))
+    let curler = denCorgi(8)
+    curler.curlUpNow()
+    run(curler, 1)
+    shots.append(("curled up", curler.layers[0], denColour))
     let sleeper = denCorgi(9)
     sleeper.sleepNow()
     run(sleeper, 3)
@@ -137,7 +151,15 @@ func renderCorgiPreviews(to dir: URL) {
                 area = Rect(x: camera.x - 170, y: camera.y - 110, width: 340, height: 220)
             }
             let t0 = Date()
-            if let img = ImageExport.render(area: area, scale: scale, background: background, draw: { l.paint($0) }) {
+            let pointer = pointerAt?(clock)?.position
+            if f % 30 == 0, pointer != nil { print("  \(name) \(f / 30)s: \(pet.statusLabel)") }
+            if let img = ImageExport.render(area: area, scale: scale, background: background, draw: { canvas in
+                l.paint(canvas)
+                if let pointer {  // the pointer, as a small dark dot with a white ring
+                    canvas.fill(.circle(pointer, 6), color: RGBA(1, 1, 1, 0.9))
+                    canvas.fill(.circle(pointer, 4), color: RGBA(0.1, 0.1, 0.12, 0.9))
+                }
+            }) {
                 paint += Date().timeIntervalSince(t0)
                 ImageExport.writePNG(img, to: frames.appendingPathComponent(String(format: "%04d.png", f)))
             }
@@ -146,27 +168,69 @@ func renderCorgiPreviews(to dir: URL) {
     }
 
     let walk = desktopCorgi(21)
+    let walkFrom = walk.simulation.locomotion.position
     clip("walk", seconds: 7, pet: walk, background: desk) { f, p in
-        if f == 0 || (p.simulation.state != .walk && p.simulation.state != .grip) { p.simulation.force(.walk) }
+        if f == 0 { p.goTo(walkFrom + Vec2(520, 120)) }
+        if f == 105 { p.goTo(walkFrom + Vec2(80, -60)) }
     }
     clip("zoomies", seconds: 6, pet: desktopCorgi(23), background: desk, view: Rect(x: 400, y: 200, width: 600, height: 500), scale: 1.6) { f, p in
         if f == 0 { p.zoomiesNow() }
     }
-    clip("den-rest", seconds: 7, pet: denCorgi(25), background: denColour, view: denArea) { f, p in
-        if f == 0 { p.simulation.force(.idle) }
-        if p.simulation.state != .idle && p.simulation.state != .sleep { p.simulation.force(.idle) }
+    clip("lie-down", seconds: 7, pet: denCorgi(24), background: denColour, view: denArea) { f, p in
+        if f == 20 { p.lieDownNow() }
+        if f == 130 { p.getUpNow() }
     }
+    clip("den-rest", seconds: 7, pet: denCorgi(25), background: denColour, view: denArea) { f, p in
+        if f == 0 { p.lieDownNow() }
+    }
+    // The pointer circling near him, then stopping.
+    let herder = desktopCorgi(41)
+    herder.followsCursor = true
+    herder.needs.energy = 0.9
+    herder.needs.boredom = 0.8
+    let hc = herder.simulation.locomotion.position + Vec2(170, 40)
+    let start = clock
+    pointerAt = { t in
+        let u = t - start
+        if u < 9 {
+            let a = u * 2.2
+            return CursorInput(position: hc + Vec2(150 * cos(a), 110 * sin(a)), velocity: Vec2(-330 * sin(a), 242 * cos(a)), stillTime: 0)
+        }
+        return CursorInput(position: hc + Vec2(150 * cos(19.8), 110 * sin(19.8)), stillTime: u - 9)
+    }
+    clip("herding", seconds: 15, pet: herder, background: desk, view: Rect(x: hc.x - 330, y: hc.y - 230, width: 660, height: 460),
+         scale: 1.6)
+    let watcher = desktopCorgi(43)
+    watcher.followsCursor = true
+    let wp = watcher.simulation.locomotion.position + Vec2(210, 120)
+    let wStart = clock
+    pointerAt = { t in
+        let u = t - wStart
+        // A few quick moves, then still: he sits and watches, head tilted.
+        let q = min(u, 2.4)
+        return CursorInput(position: wp + Vec2(60 * sin(q * 3), 40 * cos(q * 2)), velocity: u < 2.4 ? Vec2(180, 80) : .zero,
+                           stillTime: max(0, u - 2.4))
+    }
+    clip("watching", seconds: 9, pet: watcher, background: desk, view: Rect(x: wp.x - 330, y: wp.y - 260, width: 520, height: 380),
+         scale: 2) { f, p in
+        if f == 0 { p.goTo(p.simulation.locomotion.position + Vec2(10, 5)) }
+        if f == 80, p.activityNow != .watch { p.watchNow() }
+    }
+    pointerAt = nil
     clip("lap", seconds: 9, pet: denCorgi(27, water: 0.85), background: denColour, view: denArea) { f, p in
         if f == 0 { p.drinkNow() }
     }
     clip("sleep", seconds: 9, pet: denCorgi(29), background: denColour, view: denArea) { f, p in
         if f == 0 { p.sleepNow() }
-        if p.simulation.state != .sleep { p.sleepNow() }
+        if p.activityNow != .nap { p.sleepNow() }
+    }
+    clip("curl", seconds: 6, pet: denCorgi(31), background: denColour, view: denArea) { f, p in
+        if f == 0 { p.napCurledNow() }
     }
 
     // Paint cost alone into a pet-sized layer at 2x (what the app does).
     let pet = desktopCorgi(31)
-    pet.simulation.force(.walk)
+    pet.goTo(pet.simulation.locomotion.position + Vec2(500, 0))
     run(pet, 1)
     let l = pet.layers[0]
     let w = Int(l.bounds.width * 2), h = Int(l.bounds.height * 2)

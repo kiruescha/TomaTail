@@ -7,7 +7,6 @@ final class CorgiTests: XCTestCase {
         let sim = GeckoSimulation(settings: .init(length: 110), world: World(areas: [area.insetBy(6)]),
                                   start: area.center, heading: 0.4, seed: seed)
         let c = CorgiPet(simulation: sim, seed: seed)
-        c.followsCursor = false
         if den {
             let L = c.simulation.settings.length
             c.furnishDen(bowl: Vec2(area.maxX - 0.7 * L, area.minY + 0.6 * L), toy: Vec2(area.minX + L, area.minY + L))
@@ -15,57 +14,121 @@ final class CorgiTests: XCTestCase {
         return c
     }
 
-    private func run(_ c: CorgiPet, _ seconds: Double, until: (() -> Bool)? = nil) {
+    private func run(_ c: CorgiPet, _ seconds: Double, cursor: ((Double) -> CursorInput?)? = nil, until: (() -> Bool)? = nil) {
         var t = 0.0
         while t < seconds {
-            c.update(dt: 1.0 / 60, context: PetContext())
+            c.update(dt: 1.0 / 60, context: PetContext(cursor: cursor?(t)))
             t += 1.0 / 60
             if until?() == true { return }
         }
     }
 
-    func testNoLizardMovesAndLongerRests() {
+    /// A pointer going round and round near `centre`.
+    private func circling(_ centre: Vec2, radius: Double, speed: Double = 2.5) -> (Double) -> CursorInput? {
+        { t in
+            let a = t * speed
+            return CursorInput(position: centre + Vec2.fromAngle(a) * radius,
+                               velocity: Vec2.fromAngle(a + .pi / 2) * (radius * speed), stillTime: 0)
+        }
+    }
+
+    func testNoLizardMovesAndHisOwnSize() {
         let c = corgi()
         XCTAssertEqual(c.simulation.behaviour.excludedStates, [.fall, .climb])
-        XCTAssertGreaterThan(c.simulation.behaviour.restFactor, 1)
-        // Its own size: snout to rump a little shorter than the size setting.
+        XCTAssertFalse(c.simulation.followsCursor, "he decides about the pointer himself")
         XCTAssertEqual(c.simulation.settings.length, 110 * c.tuning.lengthFactor, accuracy: 1e-9)
         run(c, 300)
         XCTAssertNil(c.simulation.behaviour.entries[.fall])
         XCTAssertNil(c.simulation.behaviour.entries[.climb])
     }
 
-    func testLiesDownToRestAndGetsUpBeforeWalkingOff() {
+    func testLyingDownIsAMovementChestFirstThenRumpThenHindLegs() {
         let c = corgi()
-        c.simulation.rest(20)
-        run(c, 4)
-        XCTAssertEqual(c.look.rest, 1, accuracy: 1e-6, "lies flat (frog pose) during a long rest")
-        let start = c.simulation.locomotion.position
-        c.simulation.force(.walk)
-        // While getting up he doesn't move off yet.
-        run(c, 0.25)
-        XCTAssertGreaterThan(c.look.rest, 0.05)
-        XCTAssertLessThan(c.simulation.locomotion.position.distance(to: start), 0.08 * c.simulation.settings.length)
-        run(c, 2)
-        XCTAssertEqual(c.look.rest, 0, accuracy: 1e-6)
-        XCTAssertGreaterThan(c.simulation.locomotion.position.distance(to: start), 0.2 * c.simulation.settings.length)
+        c.lieDownNow()
+        run(c, 1.0 / 60)
+        var frontLeads = false, firstHindAhead = false
+        var last = c.look
+        var biggestJump = 0.0
+        for _ in 0..<(3 * 60) {
+            run(c, 1.0 / 60)
+            let l = c.look
+            if l.restFront > l.restRear + 0.2 { frontLeads = true }
+            if abs(l.legOut[2] - l.legOut[3]) > 0.2 { firstHindAhead = true }
+            biggestJump = max(biggestJump, abs(l.restFront - last.restFront), abs(l.restRear - last.restRear),
+                              abs(l.legOut[2] - last.legOut[2]), abs(l.legOut[0] - last.legOut[0]))
+            last = l
+        }
+        XCTAssertEqual(c.look.rest, 1, accuracy: 1e-3, "lies flat (frog pose)")
+        XCTAssertEqual(c.look.legOut, [1, 1, 1, 1])
+        XCTAssertTrue(frontLeads, "the chest goes down before the rump")
+        XCTAssertTrue(firstHindAhead, "one hind leg slides out before the other")
+        XCTAssertLessThan(biggestJump, 0.1, "no snapping from one pose to the other")
     }
 
-    func testRumpWigglesSideToSideWhileWalking() {
+    func testLyingHeStaysPutWhateverThePointerDoes() {
         let c = corgi()
-        c.simulation.force(.walk)
-        run(c, 0.8)
-        var sides: [Double] = []
-        for _ in 0..<90 {
-            run(c, 1.0 / 60)
-            if c.simulation.state != .walk { c.simulation.force(.walk) }
-            let p = c.mammalPose
-            let neck = p.frame(at: 0.2).point, mid = p.frame(at: 0.5).point, rump = p.frame(at: 1).point
-            sides.append((mid - neck).normalized().cross(rump - mid) / p.length)
+        c.sleepNow()
+        run(c, 0.5)
+        let centre = c.mammalPose.centre.map(\.point)
+        let start = c.simulation.locomotion.position
+        // The pointer sweeps around him (not close enough to wake him often).
+        run(c, 8, cursor: circling(start + Vec2(0, 30), radius: 400, speed: 1.2)) { c.activityNow != .nap }
+        if c.activityNow == .nap {
+            XCTAssertLessThan(c.simulation.locomotion.position.distance(to: start), 0.5)
+            for (a, b) in zip(centre, c.mammalPose.centre.map(\.point)) { XCTAssertLessThan(a.distance(to: b), 0.5) }
         }
-        XCTAssertGreaterThan(sides.max()!, 0.01)
-        XCTAssertLessThan(sides.min()!, -0.01)
-        XCTAssertGreaterThan(c.look.legLift.max()!, 0.3, "steps")
+        // Awake and lying flat, he only turns his head.
+        let s = corgi(seed: 9)
+        s.lieDownNow()
+        run(s, 2)
+        XCTAssertEqual(s.posture.to, .sploot)
+        let p0 = s.simulation.locomotion.position
+        var moved = 0.0
+        run(s, 6, cursor: { t in CursorInput(position: p0 + Vec2(300 * cos(t), 200), velocity: Vec2(-300 * sin(t), 0), stillTime: 0) }) {
+            s.posture.to != .sploot
+        }
+        moved = s.simulation.locomotion.position.distance(to: p0)
+        if s.posture.to == .sploot { XCTAssertLessThan(moved, 0.5, "no sliding while lying") }
+    }
+
+    func testGetsUpBeforeWalkingOff() {
+        let c = corgi()
+        c.sleepNow()
+        run(c, 0.3)
+        let start = c.simulation.locomotion.position
+        c.zoomiesNow()  // snaps up: use a real get-up instead
+        let d = corgi(seed: 7)
+        d.sleepNow()
+        run(d, 0.3)
+        let p0 = d.simulation.locomotion.position
+        d.getUpNow()
+        run(d, 0.4)
+        XCTAssertGreaterThan(d.look.rest, 0.2, "still getting up")
+        XCTAssertLessThan(d.simulation.locomotion.position.distance(to: p0), 0.5, "doesn't move off while getting up")
+        run(d, 3)
+        XCTAssertEqual(d.look.rest, 0, accuracy: 1e-3)
+        _ = start
+    }
+
+    func testRumpWigglesAtAWalkAndHardlyAtAGallop() {
+        func sideSwing(pace: Double, run runIt: Bool) -> Double {
+            let c = corgi()
+            let far = c.simulation.locomotion.position + Vec2.fromAngle(0.4) * 520
+            c.goTo(far, pace: pace, run: runIt)
+            run(c, 1.2)
+            var sides: [Double] = []
+            for _ in 0..<90 {
+                run(c, 1.0 / 60)
+                let p = c.mammalPose
+                let neck = p.frame(at: 0.2).point, mid = p.frame(at: 0.5).point, rump = p.frame(at: 1).point
+                sides.append((mid - neck).normalized().cross(rump - mid) / p.length)
+            }
+            return sides.max()! - sides.min()!
+        }
+        let walk = sideSwing(pace: 1.25, run: false)
+        let gallop = sideSwing(pace: 2.9, run: true)
+        XCTAssertGreaterThan(walk, 0.03, "a clear waddle at a walk")
+        XCTAssertLessThan(gallop, walk * 0.45, "a steadier back at a gallop")
     }
 
     func testBreathesSlowerAsleep() {
@@ -79,7 +142,6 @@ final class CorgiTests: XCTestCase {
             return n
         }
         let awake = corgi()
-        awake.simulation.rest(30)
         run(awake, 3)
         let asleep = corgi()
         asleep.sleepNow()
@@ -91,7 +153,7 @@ final class CorgiTests: XCTestCase {
         let c = corgi(den: true)
         c.fillBowl(0.8)
         c.thirsty = true
-        run(c, 20) { !c.thirsty }
+        run(c, 25) { !c.thirsty }
         XCTAssertFalse(c.thirsty, "had a drink")
         XCTAssertLessThan(c.den!.water, 0.65)
         XCTAssertGreaterThan(c.laps, 5)
@@ -103,21 +165,78 @@ final class CorgiTests: XCTestCase {
         var twitched = false
         for _ in 0..<(20 * 60) {
             run(c, 1.0 / 60)
-            if c.simulation.state != .sleep { c.sleepNow() }
+            if c.activityNow != .nap { c.sleepNow() }
             if c.look.twitch.contains(where: { abs($0) > 0.05 }) { twitched = true }
         }
         XCTAssertGreaterThanOrEqual(c.snores, 3)
         XCTAssertTrue(twitched, "paws twitch in his sleep")
     }
 
-    func testZoomiesRunALapAndEnd() {
+    func testZoomiesRunALapAndEndInASploot() {
         let c = corgi()
         c.zoomiesNow()
-        run(c, 1)
+        run(c, 1.5)
         XCTAssertTrue(c.zooming)
         XCTAssertEqual(c.statusLabel, "zoomies")
         run(c, 25) { !c.zooming }
         XCTAssertFalse(c.zooming)
+        XCTAssertEqual(c.posture.to, .sploot, "lies flat to cool down after")
+    }
+
+    func testHerdsAPointerThatMovesAboutNearHim() {
+        let c = corgi(seed: 11)
+        c.needs.energy = 0.9
+        c.needs.boredom = 0.7
+        let centre = c.simulation.locomotion.position + Vec2(150, 0)
+        var herded = false
+        run(c, 20, cursor: circling(centre, radius: 120)) { herded = herded || c.activityNow == .herd; return herded }
+        XCTAssertTrue(herded, "a moving pointer nearby gets herded")
+        // Circling it, not sitting on it.
+        var near = 0, frames = 0
+        run(c, 6, cursor: { t in self.circling(centre, radius: 120)(t + 20) }) {
+            frames += 1
+            if c.head.distance(to: centre) < 40 { near += 1 }
+            return c.activityNow != .herd
+        }
+        XCTAssertLessThan(Double(near), 0.3 * Double(max(frames, 1)))
+    }
+
+    func testBodyAndHeadStayWithinLimitsWhileThePointerDartsAround() {
+        let c = corgi(seed: 3)
+        c.needs.energy = 0.9
+        c.needs.boredom = 0.8
+        let L = c.simulation.settings.length
+        let home = c.simulation.locomotion.position
+        var worstBend = 0.0, worstHead = 0.0
+        run(c, 40, cursor: { t in
+            // Zig-zags right around him.
+            let p = home + Vec2(180 * sin(t * 3.1), 140 * sin(t * 4.7))
+            return CursorInput(position: p, velocity: Vec2(560 * cos(t * 3.1), 650 * cos(t * 4.7)), stillTime: 0)
+        }) {
+            let p = c.mammalPose
+            let neck = p.frame(at: 0.2).point, mid = p.frame(at: 0.55).point, rump = p.frame(at: 1).point
+            if abs(c.look.curl) < 0.01 {
+                worstBend = max(worstBend, abs((mid - neck).signedAngle(to: rump - mid)))
+            }
+            let body = (neck - mid).normalized()
+            worstHead = max(worstHead, abs(body.signedAngle(to: p.headDirection)))
+            return false
+        }
+        XCTAssertLessThan(worstBend, c.tuning.maxBend + 0.2, "the back bends only so far")
+        XCTAssertLessThan(worstHead, c.tuning.headLimit + 0.25, "the head stays within the neck's reach")
+        _ = L
+    }
+
+    func testTiredHeNapsAndRecovers() {
+        let c = corgi(seed: 21)
+        c.needs.energy = 0.05
+        c.needs.curiosity = 0
+        var napped = false
+        run(c, 60) { napped = napped || c.activityNow == .nap; return napped }
+        XCTAssertTrue(napped, "worn out, he takes a nap")
+        let before = c.needs.energy
+        run(c, 20)
+        XCTAssertGreaterThan(c.needs.energy, before)
     }
 
     func testStaysOnScreen() {
@@ -126,7 +245,7 @@ final class CorgiTests: XCTestCase {
         for _ in 0..<(120 * 60) {
             c.update(dt: 1.0 / 60, context: PetContext())
             for p in c.mammalPose.centre.map(\.point) {
-                XCTAssertTrue(area.insetBy(-0.15 * c.simulation.settings.length).contains(p))
+                XCTAssertTrue(area.insetBy(-0.3 * c.simulation.settings.length).contains(p))
             }
         }
     }

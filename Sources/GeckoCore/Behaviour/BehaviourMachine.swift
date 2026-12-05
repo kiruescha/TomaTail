@@ -667,12 +667,13 @@ public struct BehaviourMachine: Sendable {
 
     /// On its way somewhere that matters (home, or out of it): a steady
     /// walk, or a run when it is far, that nothing distracts.
-    public mutating func travel(to point: Vec2, run: Bool, context c: Context, rng: inout SeededRandom) {
+    /// `pace` (body lengths a second) sets the speed (a dog's trot).
+    public mutating func travel(to point: Vec2, run: Bool, pace: Double? = nil, context c: Context, rng: inout SeededRandom) {
         enter(run ? .run : .walk, c, &rng)
         holdCourse = true
         target = point
         pendingFace = nil
-        cruiseSpeed = (run ? rng.range(2.6, 3.2) : rng.range(1.15, 1.4)) * c.length * c.speedMultiplier
+        cruiseSpeed = (pace ?? (run ? rng.range(2.6, 3.2) : rng.range(1.15, 1.4))) * c.length * c.speedMultiplier
     }
 
     /// Walked in (or gave up): the pointer and windows may distract it again.
