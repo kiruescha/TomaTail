@@ -22,6 +22,8 @@ import GeckoRender
 //   states/window-<scenario>.png – Phase 4 window scenarios: hide (and peek),
 //                        ride, covered (sneaks out), closed (drops)
 
+//   gecko-preview [output-dir] --corgi – Leo, the painted corgi (see CorgiPreview.swift)
+
 //   gecko-preview [output-dir] --gecko-mesh [seconds] – the painted gecko
 //   (sheet, close-ups, clip frames, paint time; see GeckoMeshPreview.swift)
 
@@ -52,6 +54,10 @@ if args.contains("--mesh") {
     let i = args.firstIndex(of: "--mesh")!
     let secs = i + 1 < args.count ? Double(args[i + 1]) ?? 14 : 14
     renderMeshPreviews(to: out.appendingPathComponent("mesh", isDirectory: true), seconds: secs)
+    exit(0)
+}
+if args.contains("--corgi") {
+    renderCorgiPreviews(to: out.appendingPathComponent("leo", isDirectory: true))
     exit(0)
 }
 if args.contains("--chameleon") {

@@ -125,7 +125,7 @@ extension CGCanvas {
         guard w > 0, h > 0, w * h < 16_000_000 else { return }
 
         var target = MeshRaster(width: w, height: h)
-        for mesh in meshes {
+        for mesh in meshes where mesh.opacity > 0.004 {
             guard let bitmap = mesh.image.backing as? CGPetBitmap else { continue }
             // Device pixels per image pixel, from the whole mesh's area.
             var devArea = 0.0, uvArea = 0.0
@@ -155,7 +155,8 @@ extension CGCanvas {
                     target.triangle((pts[ia], pts[ib], pts[ic]),
                                     uv: ((mesh.uvs[ia].x * f, mesh.uvs[ia].y * f), (mesh.uvs[ib].x * f, mesh.uvs[ib].y * f),
                                          (mesh.uvs[ic].x * f, mesh.uvs[ic].y * f)),
-                                    texture: tex, tw: level.width, th: level.height, recolour: colour)
+                                    texture: tex, tw: level.width, th: level.height, recolour: colour,
+                                    opacity: mesh.opacity)
                 }
             }
             pts.removeAll()
@@ -217,7 +218,9 @@ struct MeshRaster {
 
     mutating func triangle(_ p: ((Double, Double), (Double, Double), (Double, Double)),
                            uv: ((Double, Double), (Double, Double), (Double, Double)),
-                           texture tex: UnsafeBufferPointer<UInt8>, tw: Int, th: Int, recolour: Recolour? = nil) {
+                           texture tex: UnsafeBufferPointer<UInt8>, tw: Int, th: Int, recolour: Recolour? = nil,
+                           opacity: Double = 1) {
+        let fade = opacity < 0.999 ? max(opacity, 0) : 1
         var (a, b, c) = p
         var (ua, ub, uc) = uv
         var bl = recolour?.blend ?? (0, 0, 0)
@@ -261,13 +264,15 @@ struct MeshRaster {
                         let r0 = iv * rowBytes, r1 = iv1 * rowBytes
                         let c00 = r0 + iu * 4, c10 = r0 + iu1 * 4, c01 = r1 + iu * 4, c11 = r1 + iu1 * 4
                         let w00 = (1 - fu) * (1 - fv), w10 = fu * (1 - fv), w01 = (1 - fu) * fv, w11 = fu * fv
-                        let sa = Double(tex[c00 + 3]) * w00 + Double(tex[c10 + 3]) * w10 + Double(tex[c01 + 3]) * w01 + Double(tex[c11 + 3]) * w11
+                        var sa = Double(tex[c00 + 3]) * w00 + Double(tex[c10 + 3]) * w10 + Double(tex[c01 + 3]) * w01 + Double(tex[c11 + 3]) * w11
+                        if fade < 1 { sa *= fade }
                         if sa > 0.5 {
                             let keep = 1 - sa / 255
                             var sc = (0.0, 0.0, 0.0)
                             sc.0 = Double(tex[c00]) * w00 + Double(tex[c10]) * w10 + Double(tex[c01]) * w01 + Double(tex[c11]) * w11
                             sc.1 = Double(tex[c00 + 1]) * w00 + Double(tex[c10 + 1]) * w10 + Double(tex[c01 + 1]) * w01 + Double(tex[c11 + 1]) * w11
                             sc.2 = Double(tex[c00 + 2]) * w00 + Double(tex[c10 + 2]) * w10 + Double(tex[c01 + 2]) * w01 + Double(tex[c11 + 2]) * w11
+                            if fade < 1 { sc = (sc.0 * fade, sc.1 * fade, sc.2 * fade) }
                             if let r = recolour {
                                 if !uniform {
                                     let t = bl.0 * l0 + bl.1 * l1 + bl.2 * l2

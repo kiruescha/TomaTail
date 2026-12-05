@@ -153,6 +153,12 @@ public struct BehaviourMachine: Sendable {
     /// The chameleon: a pounce ends in a tongue shot at the pointer instead
     /// of a lunge (the body stays where it is).
     public var tongueInsteadOfLunge = false
+    /// Species tweak: rests last this many times longer (a dog lies down
+    /// for longer than a gecko pauses).
+    public var restFactor = 1.0
+    /// Species tweak: states it never picks on its own (a dog doesn't slide
+    /// down the screen or crawl like a lizard).
+    public var excludedStates: Set<BehaviourState> = []
     /// Species tuning of the pointer perception (distances in body sizes).
     public var attentionTuning: CursorAttention.Tuning {
         get { attention.tuning }
@@ -841,7 +847,7 @@ public struct BehaviourMachine: Sendable {
             hidePlan = findHidePlan(c, &rng)
             if hidePlan != nil { options.append((.hide, 9)) }
         }
-        options = options.filter { (cooldown[$0.0] ?? 0) <= 0 }
+        options = options.filter { (cooldown[$0.0] ?? 0) <= 0 && !excludedStates.contains($0.0) }
         let total = options.reduce(0) { $0 + $1.1 }
         var pick = rng.range(0, total)
         var choice = BehaviourState.walk
@@ -893,7 +899,7 @@ public struct BehaviourMachine: Sendable {
         case .idle:
             lastRestWasLong = rest == nil && rng.chance(0.15)
             let r = rest ?? (lastRestWasLong ? rng.range(6, 12) : rng.range(0.6, 3.5))
-            duration = r / max(0.3, m)
+            duration = r * (rest == nil ? restFactor : 1) / max(0.3, m)
             glanceTimer = rng.range(0.3, 1.0)
             if previous == .waking { lastRestWasLong = false }
             // Arrived at an edge spot: settle along the edge.
@@ -1162,6 +1168,14 @@ public struct BehaviourMachine: Sendable {
     /// Rests for a moment (after being placed somewhere new).
     public mutating func forceRest(_ seconds: Double, context c: Context, rng: inout SeededRandom) {
         enter(.idle, c, &rng, rest: seconds)
+    }
+
+    /// Rests for `seconds`, turning on the spot to face `heading` (a dog at
+    /// its water bowl).
+    public mutating func rest(_ seconds: Double, facing heading: Double?, context c: Context, rng: inout SeededRandom) {
+        pendingFace = heading
+        enter(.idle, c, &rng, rest: seconds)
+        holdCourse = false
     }
 
     /// True in states where only breathing, blinking and the eyes move.

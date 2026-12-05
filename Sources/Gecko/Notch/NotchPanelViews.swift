@@ -445,6 +445,7 @@ private struct TimerSettings: View {
             ToggleRow(title: "Breaks start on their own", on: s.autoStartBreaks) { v in model.edit { $0.autoStartBreaks = v } }
             ToggleRow(title: "Focus starts on its own", on: s.autoStartFocus) { v in model.edit { $0.autoStartFocus = v } }
             ToggleRow(title: "Sound when a phase ends", on: s.sound) { v in model.edit { $0.sound = v } }
+            ToggleRow(title: "Pet sounds (soft snoring)", on: model.app.petSounds) { v in model.changeApp { $0.petSounds = v } }
         }
     }
 }

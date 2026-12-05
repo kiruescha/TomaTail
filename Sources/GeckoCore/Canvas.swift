@@ -168,6 +168,8 @@ public struct TexturedMesh {
     /// blended from `.old` to `.new` by the per-vertex `blend` (0 … 1).
     public var recolour: (old: ColourMatrix, new: ColourMatrix)?
     public var blend: [Double]?
+    /// 0 … 1: the whole mesh drawn see-through (a pose fading in or out).
+    public var opacity = 1.0
     public init(image: PetImage, positions: [Vec2], uvs: [Vec2], triangles: [Int]) {
         self.image = image
         self.positions = positions

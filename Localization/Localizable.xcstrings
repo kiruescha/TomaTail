@@ -291,6 +291,23 @@
         }
       }
     },
+    "Click to call Leo home" : {
+      "comment" : "Tooltip on the pet's room in the notch",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klicken, um Leo nach Hause zu rufen"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажми, чтобы позвать Лео домой"
+          }
+        }
+      }
+    },
     "Click to call the chameleon home" : {
       "comment" : "Tooltip on the pet's room in the notch",
       "localizations" : {
@@ -338,6 +355,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Нажми, чтобы позвать паука домой"
+          }
+        }
+      }
+    },
+    "Click to let Leo out" : {
+      "comment" : "Tooltip on the pet's room in the notch",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klicken, um Leo rauszulassen"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажми, чтобы выпустить Лео"
           }
         }
       }
@@ -405,6 +439,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Буфер обмена на питомца"
+          }
+        }
+      }
+    },
+    "Corgi" : {
+      "comment" : "Pet name, on its own (picker, notch room)",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corgi"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Корги"
           }
         }
       }
@@ -610,6 +661,23 @@
         }
       }
     },
+    "Hide Leo" : {
+      "comment" : "Menu item",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leo ausblenden"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спрятать Лео"
+          }
+        }
+      }
+    },
     "Hide Spider" : {
       "comment" : "Menu item",
       "localizations" : {
@@ -660,6 +728,74 @@
         }
       }
     },
+    "Leo" : {
+      "comment" : "The painted corgi's name, in the Look menu",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лео"
+          }
+        }
+      }
+    },
+    "Leo is heading home" : {
+      "comment" : "Caption in the notch",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leo geht nach Hause"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лео идёт домой"
+          }
+        }
+      }
+    },
+    "Leo is heading out" : {
+      "comment" : "Caption in the notch",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leo geht raus"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лео выходит"
+          }
+        }
+      }
+    },
+    "Leo is out and about" : {
+      "comment" : "Caption in the notch while the pet walks the desktop",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leo ist unterwegs"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лео гуляет"
+          }
+        }
+      }
+    },
     "Let Out" : {
       "localizations" : {
         "de" : {
@@ -689,6 +825,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Выпустить из чёлки"
+          }
+        }
+      }
+    },
+    "Let go — I’ll pass it to Leo" : {
+      "comment" : "Caption while a file is dragged over the notch and the pet is out",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loslassen – ich gebe es Leo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отпусти — передам Лео"
           }
         }
       }
@@ -740,6 +893,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Отпусти — передам пауку"
+          }
+        }
+      }
+    },
+    "Let go: Leo will take it" : {
+      "comment" : "Caption while a file is dragged over the notch and the pet is home",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loslassen: Leo nimmt es"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отпусти: Лео заберёт"
           }
         }
       }
@@ -1013,6 +1183,22 @@
         }
       }
     },
+    "Pet sounds (soft snoring)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiergeräusche (leises Schnarchen)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Звуки питомца (тихий храп)"
+          }
+        }
+      }
+    },
     "Pomodoro done · %@, %@" : {
       "comment" : "Banner when a focus phase ends: what comes next, e.g. “short break, 5 min”",
       "localizations" : {
@@ -1109,6 +1295,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Положить буфер обмена на геккона"
+          }
+        }
+      }
+    },
+    "Put Clipboard on Leo" : {
+      "comment" : "Menu item: the clipboard's content goes on the pet's tray",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zwischenablage Leo geben"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Положить буфер обмена на Лео"
           }
         }
       }
@@ -1309,6 +1512,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Показать геккона"
+          }
+        }
+      }
+    },
+    "Show Leo" : {
+      "comment" : "Menu item",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leo einblenden"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать Лео"
           }
         }
       }

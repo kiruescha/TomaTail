@@ -440,6 +440,51 @@ public final class GeckoSimulation {
         }
     }
 
+    // MARK: Errands (pets that do things of their own on top of the behaviour)
+
+    /// Walks (or runs) straight to `point`, not distracted on the way (a
+    /// dog to its water bowl). Call `endErrand` once it is there.
+    public func errand(to point: Vec2, run: Bool = false) {
+        behaviour.travel(to: world.nearestValidPoint(to: point, margin: 0.05 * settings.length), run: run,
+                         context: context(), rng: &rng)
+        stateChanged()
+    }
+
+    /// Done with the errand: the pointer and windows may distract it again.
+    public func endErrand() { behaviour.arrived() }
+
+    /// Stands still for `seconds`, turned to face `heading` (radians).
+    public func rest(_ seconds: Double, facing heading: Double? = nil) {
+        locomotion.halt()
+        behaviour.rest(seconds, facing: heading, context: context(), rng: &rng)
+        stateChanged()
+    }
+
+    /// Runs through `points` one after another at a run, then has a look
+    /// around (a happy lap; a dog's zoomies).
+    public func runLap(_ points: [Vec2]) {
+        guard homeTrip == .none, !points.isEmpty else { return }
+        let L = settings.length
+        lap = points.map { world.nearestValidPoint(to: $0, margin: 0.6 * L) }
+        let first = lap.removeFirst()
+        if lap.isEmpty { steppingOut = true }
+        behaviour.travel(to: first, run: true, context: context(), rng: &rng)
+        stateChanged()
+    }
+
+    /// Species tweaks: rests `restFactor` times longer; never picks the
+    /// `excluded` states on its own.
+    public func speciesTweaks(restFactor: Double, excluded: Set<BehaviourState>) {
+        behaviour.restFactor = restFactor
+        behaviour.excludedStates = excluded
+    }
+
+    /// The head's turn from the body (radians), as the simulation has it.
+    public var headTurn: Double { headYaw.value }
+
+    /// True while it runs a lap (`runLap`, or the happy lap after a pomodoro).
+    public var isRunningLap: Bool { !lap.isEmpty }
+
     /// Switches behaviour right away (preview tool, tests).
     public func force(_ s: BehaviourState) {
         behaviour.force(s, context: context(), rng: &rng)

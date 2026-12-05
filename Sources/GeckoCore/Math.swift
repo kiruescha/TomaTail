@@ -91,6 +91,12 @@ public struct Rect: Equatable, Sendable {
     }
 
     /// Smallest rectangle containing all points, or nil for an empty list.
+    /// The smallest rectangle holding both.
+    public func union(_ o: Rect) -> Rect {
+        let x0 = min(minX, o.minX), y0 = min(minY, o.minY)
+        return Rect(x: x0, y: y0, width: max(maxX, o.maxX) - x0, height: max(maxY, o.maxY) - y0)
+    }
+
     public static func bounding(_ points: [Vec2]) -> Rect? {
         guard let f = points.first else { return nil }
         var x0 = f.x, y0 = f.y, x1 = f.x, y1 = f.y

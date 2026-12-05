@@ -2,19 +2,20 @@ import Foundation
 
 /// Which creature lives on the desktop. Only one at a time.
 public enum PetKind: String, CaseIterable, Sendable {
-    case gecko, chameleon, spider
+    case gecko, chameleon, spider, corgi
 
     public var displayName: String {
         switch self {
         case .gecko: "Gecko"
         case .chameleon: "Chameleon"
         case .spider: "Spider"
+        case .corgi: "Corgi"
         }
     }
 
     /// Pets offered in the picker. The spider is on hold (its code stays, and
     /// `--pet spider` still runs it in the self-test).
-    public static let available: [PetKind] = [.gecko, .chameleon]
+    public static let available: [PetKind] = [.gecko, .chameleon, .corgi]
 }
 
 /// Where a pet likes to be.

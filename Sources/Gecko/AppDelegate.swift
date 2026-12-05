@@ -189,6 +189,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .chameleon:
             return ChameleonPet(simulation: GeckoSimulation(settings: simSettings(), world: world(),
                                                             start: main?.walkable.center, seed: seed), seed: seed)
+        case .corgi:
+            return CorgiPet(simulation: GeckoSimulation(settings: simSettings(), world: world(),
+                                                        start: main?.walkable.center, seed: seed), seed: seed)
         case .spider:
             return SpiderPet(length: settings.size.length, speedMultiplier: settings.speed.multiplier,
                              displays: screens.map(\.walkable), start: main?.walkable.center, seed: seed,
@@ -296,6 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notch.model.room.trip = .home
             tray.setVisible(false)
             notch.model.room.isOut = false
+            notch.model.room.cameHome()
             if let next = pendingPet {
                 pendingPet = nil
                 switchPet(to: next)
@@ -412,6 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.save()
         menu?.settings = new
         if notch.model.app != new { notch.model.app = new }
+        notch.model.room.soundsOn = new.petSounds
         if switching { changePet(to: new.pet) }
         // The chameleon matches colours exactly with Screen Recording: asked
         // once, when it is first chosen (never during a self-test).

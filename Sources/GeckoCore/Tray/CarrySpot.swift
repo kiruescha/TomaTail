@@ -42,6 +42,12 @@ public extension Pet {
     /// Where this pet carries its tray. Pets on the gecko's simulation carry
     /// it on their back; any other pet holds it at its focus point.
     var carrySpot: CarrySpot {
+        if let corgi = self as? CorgiPet {
+            // On his back, between the shoulders and the rump.
+            let L = corgi.mammalPose.length
+            let back = corgi.back
+            return CarrySpot(point: back.point, angle: back.angle, size: 0.3 * L, dropRadius: 0.75 * L)
+        }
         if let sim = (self as? SimulatedPet)?.simulation {
             var spot = CarrySpot.onBack(of: sim.pose())
             if let chameleon = self as? ChameleonPet { spot.point = spot.point + chameleon.look.rock }

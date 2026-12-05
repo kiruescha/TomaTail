@@ -26,11 +26,25 @@ struct AppSettings: Equatable {
     var paintedLook = "chameleon"
     /// Which painted character the gecko is (Art/PaintedPets/<id>), or "drawn".
     var geckoLook = "gecko"
+    /// Which painted character the corgi is (Art/PaintedPets/<id>), or "drawn".
+    var corgiLook = "leo"
+    /// Little sounds of the pet's own (Leo's soft snoring in his den). Very quiet.
+    var petSounds = true
 
     /// The look setting of a pet that can wear a painting.
-    func look(for kind: PetKind) -> String { kind == .gecko ? geckoLook : paintedLook }
+    func look(for kind: PetKind) -> String {
+        switch kind {
+        case .gecko: geckoLook
+        case .corgi: corgiLook
+        default: paintedLook
+        }
+    }
     mutating func setLook(_ look: String, for kind: PetKind) {
-        if kind == .gecko { geckoLook = look } else { paintedLook = look }
+        switch kind {
+        case .gecko: geckoLook = look
+        case .corgi: corgiLook = look
+        default: paintedLook = look
+        }
     }
 
     private static let defaults = UserDefaults.standard
@@ -48,6 +62,8 @@ struct AppSettings: Equatable {
         }
         if let v = defaults.string(forKey: "paintedLook") { s.paintedLook = v }
         if let v = defaults.string(forKey: "geckoLook") { s.geckoLook = v }
+        if let v = defaults.string(forKey: "corgiLook") { s.corgiLook = v }
+        if defaults.object(forKey: "petSounds") != nil { s.petSounds = defaults.bool(forKey: "petSounds") }
         return s
     }
 
@@ -60,5 +76,7 @@ struct AppSettings: Equatable {
         Self.defaults.set(pet.rawValue, forKey: "pet")
         Self.defaults.set(paintedLook, forKey: "paintedLook")
         Self.defaults.set(geckoLook, forKey: "geckoLook")
+        Self.defaults.set(corgiLook, forKey: "corgiLook")
+        Self.defaults.set(petSounds, forKey: "petSounds")
     }
 }

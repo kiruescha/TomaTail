@@ -64,7 +64,18 @@ final class PetRoom: ObservableObject {
         let area = world(size, realLength: realLength)
         let sim = GeckoSimulation(settings: .init(length: realLength, speedMultiplier: 0.7),
                                   world: World(areas: [area.insetBy(6)]), start: area.center, heading: 0.5, seed: seed)
-        let pet: Pet = kind == .chameleon ? ChameleonPet(simulation: sim, seed: seed) : GeckoPet(simulation: sim)
+        let pet: Pet
+        switch kind {
+        case .chameleon: pet = ChameleonPet(simulation: sim, seed: seed)
+        case .corgi:
+            // Leo's den: a water bowl in the corner, his rope toy on the floor.
+            let corgi = CorgiPet(simulation: sim, seed: seed)
+            let L = corgi.simulation.settings.length
+            corgi.furnishDen(bowl: Vec2(area.maxX - 0.62 * L, area.minY + 0.5 * L),
+                             toy: Vec2(area.minX + 0.9 * L, area.minY + 0.75 * L), water: Water.level())
+            pet = corgi
+        default: pet = GeckoPet(simulation: sim)
+        }
         pet.followsCursor = false
         return pet
     }
@@ -78,9 +89,27 @@ final class PetRoom: ObservableObject {
         render()
     }
 
+    /// Plays the pet's own little sounds (Leo snoring in his den): the
+    /// "Pet sounds" setting.
+    var soundsOn = true
+    private var heardSnores = 0
+
+    /// The pet just came home from the desktop: Leo is thirsty after his
+    /// time out and goes for the water bowl the next time the room is open.
+    func cameHome() {
+        (pet as? CorgiPet)?.thirsty = true
+    }
+
     /// Advances the pet (when it is home) by `dt` and redraws the room.
     func step(dt: Double) {
         if !isOut { update(dt) }
+        if let corgi = pet as? CorgiPet {
+            if corgi.snores != heardSnores {
+                heardSnores = corgi.snores
+                if soundsOn, dt > 0 { PetSounds.snore() }
+            }
+            if let w = corgi.den?.water { Water.save(w) }
+        }
         render()
     }
 
@@ -92,7 +121,32 @@ final class PetRoom: ObservableObject {
     }
 
     /// Puts the pet to sleep now (previews, and the odd nap during focus).
-    func nap() { (pet as? SimulatedPet)?.simulation.force(.sleep) }
+    func nap() {
+        if let corgi = pet as? CorgiPet { corgi.sleepNow() } else { (pet as? SimulatedPet)?.simulation.force(.sleep) }
+    }
+
+    /// The pet in the room (previews).
+    var resident: Pet { pet }
+
+    /// Leo's water bowl: how full it is, kept across launches. It slowly
+    /// fills up again (someone tops it up: full after about two hours).
+    enum Water {
+        private static let levelKey = "corgiWater", timeKey = "corgiWaterTime"
+        static let refillPerHour = 0.5
+        static func level(now: Date = Date()) -> Double {
+            let d = UserDefaults.standard
+            guard d.object(forKey: levelKey) != nil else { return 1 }
+            let hours = max(0, now.timeIntervalSince(Date(timeIntervalSince1970: d.double(forKey: timeKey))) / 3600)
+            return min(1, d.double(forKey: levelKey) + hours * refillPerHour)
+        }
+        private static var saved = -1.0
+        static func save(_ w: Double) {
+            guard abs(w - saved) > 0.01 else { return }
+            saved = w
+            UserDefaults.standard.set(w, forKey: levelKey)
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: timeKey)
+        }
+    }
 
     /// The colour of the room around the pet: dark, warmed by the lamp in
     /// the phase's colour. The chameleon blends with it exactly as it does
