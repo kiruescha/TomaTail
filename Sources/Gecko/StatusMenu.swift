@@ -24,6 +24,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var petIsHome: () -> Bool = { false }
     var onHomeToggle: (() -> Void)?
     var onOpenSettings: (() -> Void)?
+    /// Sparkle: "Check for Updates…" (hidden when updates are off, e.g. `swift run`).
+    var updatesEnabled: () -> Bool = { false }
+    var canCheckForUpdates: () -> Bool = { false }
+    var onCheckForUpdates: (() -> Void)?
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
@@ -72,6 +76,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(take)
         menu.addItem(.separator())
         menu.addItem(action(String(localized: "Settings…", comment: "Menu item"), #selector(openSettings), key: ","))
+        if updatesEnabled() {
+            let check = action(String(localized: "Check for Updates…", comment: "Menu item: look for a newer Tomatail version"), #selector(checkForUpdates))
+            check.isEnabled = canCheckForUpdates()
+            menu.addItem(check)
+        }
         menu.addItem(action(String(localized: "Quit", comment: "Menu item"), #selector(quit), key: "q"))
     }
 
@@ -104,6 +113,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func timerStop() { onTimerStop?() }
     @objc private func homeToggle() { onHomeToggle?() }
     @objc private func openSettings() { onOpenSettings?() }
+    @objc private func checkForUpdates() { onCheckForUpdates?() }
 
     @objc private func takeClipboard() { onTakeClipboard?() }
     @objc private func emptyTray() { onEmptyTray?() }
