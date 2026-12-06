@@ -5,11 +5,11 @@ import GeckoRender
 /// Painted characters (mesh-deformed paintings, made from one PNG by
 /// Art/PaintedPets/make_painted_pet.py). Each one is a look for one pet kind
 /// (`"pet"` in its pet.json, the chameleon if missing): the chameleon wears
-/// the painted chameleon, the gecko the painted gecko. "drawn" is the pet
-/// drawn in code. `--vector-chameleon` / `--vector-gecko` force drawn.
+/// the painted chameleon, the gecko the painted gecko. The pets drawn in
+/// code are gone from the app: a pet always wears a painting (a saved "drawn"
+/// from older versions falls back to the first painting).
 @MainActor
 enum PaintedPets {
-    static let drawn = "drawn"
     /// Pets that can wear a painting (they share the gecko's simulation).
     static let kinds: [PetKind] = [.gecko, .chameleon]
 
@@ -57,10 +57,9 @@ enum PaintedPets {
     /// The paintings `kind` can wear.
     static func looks(for kind: PetKind) -> [Entry] { all.filter { $0.kind == kind } }
 
-    /// The rig for a look id (nil: the pet drawn in code). An unknown id
-    /// falls back to the pet's first painting.
+    /// The rig for a look id. An unknown id falls back to the pet's first
+    /// painting (nil only if the app has no painting for it at all).
     static func rig(for look: String, kind: PetKind) -> ChameleonMeshRig? {
-        if CommandLine.arguments.contains("--vector-\(kind.rawValue)") || look == drawn { return nil }
         let mine = looks(for: kind)
         return (mine.first { $0.id == look } ?? mine.first)?.rig
     }

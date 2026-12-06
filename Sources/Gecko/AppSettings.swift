@@ -22,9 +22,9 @@ struct AppSettings: Equatable {
     var interactsWithWindows = true
     /// Which creature lives on the desktop (one at a time).
     var pet: PetKind = .gecko
-    /// Which painted character the chameleon is (Art/PaintedPets/<id>), or "drawn".
+    /// Which painted character the chameleon is (Art/PaintedPets/<id>).
     var paintedLook = "chameleon"
-    /// Which painted character the gecko is (Art/PaintedPets/<id>), or "drawn".
+    /// Which painted character the gecko is (Art/PaintedPets/<id>).
     var geckoLook = "gecko"
 
     /// The look setting of a pet that can wear a painting.

@@ -3,7 +3,13 @@ import GeckoCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var settings = AppSettings.load()
+    /// Loaded first, and the pets' paintings with it: everything created
+    /// after this (the notch room's pet too) already wears its painting.
+    private var settings: AppSettings = {
+        let s = AppSettings.load()
+        PaintedPets.use(s)
+        return s
+    }()
     private var screens: [DesktopScreen] = []
     /// The one creature on screen (the gecko, the chameleon, or the spider).
     private var pet: Pet!
@@ -45,7 +51,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Menu bar app: no Dock icon, no main window. (The .app bundle also sets
         // LSUIElement; this covers running the bare executable with `swift run`.)
         NSApp.setActivationPolicy(.accessory)
-        PaintedPets.use(settings)
         if let dir = NotchGallery.requestedDirectory() {
             NotchGallery.render(to: dir)
             exit(0)
@@ -416,6 +421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let switching = petOverride == nil && new.pet != pet.kind
         for kind in PaintedPets.kinds where new.look(for: kind) != settings.look(for: kind) {
             PaintedPets.use(new.look(for: kind), for: kind, on: pet)
+            notch.model.room.reloadLook()
         }
         settings = new
         settings.save()

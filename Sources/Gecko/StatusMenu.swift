@@ -60,14 +60,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         stop.isEnabled = !timerIsIdle()
         menu.addItem(stop)
         menu.addItem(.separator())
+        // A choice only when a pet has more than one painting.
         let painted = PaintedPets.looks(for: pet)
-        if !painted.isEmpty {
+        if painted.count > 1 {
             let current = settings.look(for: pet)
             // A look id that no longer exists shows as the first painting (that's what the pet wears).
-            let shown = current == PaintedPets.drawn || painted.contains { $0.id == current } ? current : painted[0].id
+            let shown = painted.contains { $0.id == current } ? current : painted[0].id
             let looks = painted.map { ($0.name, shown == $0.id, $0.id) }
-                + [(String(localized: "Drawn", comment: "Menu item: the pet drawn in code, not a painted character"),
-                    shown == PaintedPets.drawn, PaintedPets.drawn)]
             menu.addItem(submenu(String(localized: "Look", comment: "Menu: which painted character the pet is"), looks, #selector(pickLook)))
             menu.addItem(.separator())
         }

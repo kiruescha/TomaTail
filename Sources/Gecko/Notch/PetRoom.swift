@@ -78,6 +78,13 @@ final class PetRoom: ObservableObject {
         render()
     }
 
+    /// The pet's painting changed (Look menu): the room's copy wears it too.
+    func reloadLook() {
+        pet = Self.makePet(active, size: size, realLength: realLength, seed: seed)
+        applySpeed()
+        render()
+    }
+
     /// Advances the pet (when it is home) by `dt` and redraws the room.
     func step(dt: Double) {
         if !isOut { update(dt) }

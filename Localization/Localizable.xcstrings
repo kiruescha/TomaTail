@@ -426,23 +426,6 @@
         }
       }
     },
-    "Drawn" : {
-      "comment" : "Menu item: the pet drawn in code, not a painted character",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gezeichnet"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нарисованный"
-          }
-        }
-      }
-    },
     "Drop a file on the pet or into the notch. Hold ⌥ while dragging out to do the opposite." : {
       "comment" : "Hint under the tray settings",
       "localizations" : {
