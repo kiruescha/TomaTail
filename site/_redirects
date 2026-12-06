@@ -1,0 +1,3 @@
+# Sparkle update feed for the Tomatail app (SUFeedURL in its Info.plist).
+# Always the appcast.xml of the newest published GitHub release.
+/appcast.xml https://github.com/kiruescha/TomaTail/releases/latest/download/appcast.xml 302
