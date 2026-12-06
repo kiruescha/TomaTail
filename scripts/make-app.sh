@@ -12,6 +12,9 @@
 #   GECKO_SIGN_IDENTITY=...  codesign identity; "-" for ad-hoc. A "Developer ID
 #                            Application" identity also turns on the hardened
 #                            runtime, which notarization needs.
+#   TOMATAIL_FEED_URL=...    Sparkle update feed (default https://tomatail.app/appcast.xml)
+# Updates: the public half of the Sparkle signing key is read from
+# Updates/sparkle-public-key.txt; without it the app is built with updates off.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CONFIG="${1:-release}"
@@ -23,12 +26,28 @@ else
   ARCHS=()
 fi
 swift build -c "$CONFIG" --product Gecko ${ARCHS[@]+"${ARCHS[@]}"}
-BIN="$(swift build -c "$CONFIG" --show-bin-path ${ARCHS[@]+"${ARCHS[@]}"})/Gecko"
+BINDIR="$(swift build -c "$CONFIG" --show-bin-path ${ARCHS[@]+"${ARCHS[@]}"})"
+BIN="$BINDIR/Gecko"
 
 APP=build/Tomatail.app
 rm -rf "$APP" build/Gecko.app  # old name
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Tomatail"
+# Sparkle (in-app updates). ditto keeps the framework's symlinks and modes.
+mkdir -p "$APP/Contents/Frameworks"
+ditto "$BINDIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+# Tomatail isn't sandboxed, so Sparkle's XPC services are never used.
+rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" \
+       "$APP/Contents/Frameworks/Sparkle.framework/XPCServices"
+FEED_URL="${TOMATAIL_FEED_URL:-https://tomatail.app/appcast.xml}"
+PUBLIC_KEY="$(tr -d '[:space:]' < Updates/sparkle-public-key.txt 2>/dev/null || true)"
+if [ -n "$PUBLIC_KEY" ]; then
+  SPARKLE_KEYS="  <key>SUFeedURL</key><string>$FEED_URL</string>
+  <key>SUPublicEDKey</key><string>$PUBLIC_KEY</string>"
+else
+  SPARKLE_KEYS=""
+  echo "Note: no Updates/sparkle-public-key.txt, so this build has in-app updates off" >&2
+fi
 # App icon: Icon/AppIcon.icns, made from Icon/AppIcon-1024.png by
 # scripts/make-icon.sh. Swap the PNG for a new drawing and rerun that script.
 cp Icon/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
@@ -65,6 +84,7 @@ $LANGS
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+$SPARKLE_KEYS
 </dict>
 </plist>
 PLIST
@@ -75,10 +95,20 @@ PLIST
 IDENTITY="${GECKO_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
 SIGN_OPTS=()
 case "$IDENTITY" in "Developer ID Application"*) SIGN_OPTS=(--options runtime --timestamp) ;; esac
-if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ] && codesign --force ${SIGN_OPTS[@]+"${SIGN_OPTS[@]}"} --sign "$IDENTITY" "$APP" 2>/dev/null; then
+# Inside out: Sparkle's helpers, the framework, then the app.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+sign_all() {
+  local id="$1"; shift
+  local f
+  for f in "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE" "$APP"; do
+    [ -e "$f" ] || continue
+    codesign --force "$@" --sign "$id" "$f" || return 1
+  done
+}
+if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ] && sign_all "$IDENTITY" ${SIGN_OPTS[@]+"${SIGN_OPTS[@]}"} 2>/dev/null; then
   echo "Signed with: $IDENTITY"
 else
-  codesign --force --sign - "$APP"
+  sign_all -
   echo "Signed ad-hoc (Accessibility permission won't survive rebuilds)"
 fi
 echo "Built $APP"

@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let spaceDirection = SpaceDirection()
     private let accessibility = AccessibilityWatcher()
     private var menu: StatusMenu?
+    /// Sparkle: background update checks and "Check for Updates…".
+    private let updates = Updates()
     /// The pet as a copy tray: drop files and pictures on it, drag them back out.
     private let tray = TrayController()
     private let trayDemo = TrayDemo.requestedFiles().map(TrayDemo.init(files:))
@@ -135,6 +137,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.onTimerPlayPause = { [weak self] in self?.notch.model.playPause() }
         menu.onTimerStop = { [weak self] in self?.notch.model.stop() }
         menu.petIsHome = { [weak self] in self?.pet.homeTrip == .home }
+        menu.updatesEnabled = { [updates] in updates.isEnabled }
+        menu.canCheckForUpdates = { [updates] in updates.canCheck }
+        menu.onCheckForUpdates = { [updates] in updates.checkNow() }
         menu.onHomeToggle = { [weak self] in
             guard let self else { return }
             self.send(self.pet.homeTrip == .home ? .comeOut : .goHome)
@@ -165,6 +170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         observeSystem()
         apply(settings)
+        // Not in demos and self-tests: they must never show an update window.
+        if !NotchDemo.requested, !PanelDemo.requested, !HomeDemo.requested, !ReactionsDemo.requested, dragDemo == nil, trayDemo == nil, SelfTest.requestedDuration() == nil {
+            updates.start()
+        }
 
         if let seconds = SelfTest.requestedDuration() {
             selfTest = SelfTest(duration: seconds, overlay: overlay, pet: pet, windowTracker: windowTracker)

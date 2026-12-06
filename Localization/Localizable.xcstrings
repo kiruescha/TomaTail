@@ -274,6 +274,23 @@
         }
       }
     },
+    "Check for Updates…" : {
+      "comment" : "Menu item: look for a newer Tomatail version",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nach Updates suchen …"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверить обновления…"
+          }
+        }
+      }
+    },
     "Clear" : {
       "comment" : "Button: empty the tray",
       "localizations" : {

@@ -3,6 +3,10 @@
 # Runs when a version tag is pushed:
 #   git tag v0.2.0 && git push origin v0.2.0
 # The release is created as a draft; publish it on GitHub when it looks right.
+# Publishing also ships it as an in-app update: the release carries
+# appcast.xml, and installed apps read the newest published one through
+# https://tomatail.app/appcast.xml (needs the SPARKLE_PRIVATE_KEY secret, the
+# Sparkle key exported with generate_keys -x; see docs/DEVELOPMENT.md › Updates).
 # The download link that always points at the newest published release:
 #   https://github.com/<owner>/<repo>/releases/latest/download/Tomatail.dmg
 # ("Run workflow" on the Actions tab builds a .dmg artifact without a release.)
@@ -90,12 +94,29 @@ jobs:
           scripts/make-dmg.sh
           shasum -a 256 build/Tomatail.dmg | tee build/Tomatail.dmg.sha256
 
+      - name: Update feed (appcast.xml)
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::SPARKLE_PRIVATE_KEY secret is missing: installed apps could not update to this release"
+              exit 1
+            fi
+            echo "No SPARKLE_PRIVATE_KEY: skipping appcast.xml"
+            exit 0
+          fi
+          scripts/make-appcast.sh "${{ steps.version.outputs.version }}" "$GITHUB_RUN_NUMBER" build/Tomatail.dmg
+          cat build/appcast.xml
+
       - uses: actions/upload-artifact@v4
         with:
           name: Tomatail-${{ steps.version.outputs.version }}
           path: |
             build/Tomatail.dmg
             build/Tomatail.dmg.sha256
+            build/appcast.xml
+          if-no-files-found: warn
 
       - name: Draft GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -115,8 +136,8 @@ jobs:
             fi
           } > "$NOTES"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" build/Tomatail.dmg build/Tomatail.dmg.sha256 --clobber
+            gh release upload "$GITHUB_REF_NAME" build/Tomatail.dmg build/Tomatail.dmg.sha256 build/appcast.xml --clobber
           else
-            gh release create "$GITHUB_REF_NAME" build/Tomatail.dmg build/Tomatail.dmg.sha256 \
+            gh release create "$GITHUB_REF_NAME" build/Tomatail.dmg build/Tomatail.dmg.sha256 build/appcast.xml \
               --draft --title "Tomatail ${{ steps.version.outputs.version }}" --notes-file "$NOTES"
           fi

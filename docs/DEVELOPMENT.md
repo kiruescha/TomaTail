@@ -46,6 +46,48 @@ the draft to make it public. The permanent download link is
 Signing and notarization in CI turn on when the secrets listed at the top of
 the workflow are added; until then the build is ad-hoc signed.
 
+## Updates (Sparkle)
+
+Tomatail updates itself with [Sparkle](https://sparkle-project.org): once a day
+it reads the feed, and the menu has **Check for Updates…**. Sparkle asks on the
+second launch whether to check automatically; the window and its texts come in
+the app's languages.
+
+- **Feed:** `SUFeedURL` is `https://tomatail.app/appcast.xml`. The website
+  redirects it (`site/_redirects` on the `website` branch) to
+  `https://github.com/kiruescha/TomaTail/releases/latest/download/appcast.xml`,
+  the feed attached to the newest *published* release. Drafts stay invisible
+  to the app, so publishing the draft is what ships the update.
+- **Signing key:** every .dmg is signed with an EdDSA key. The public half is
+  `Updates/sparkle-public-key.txt` and goes into Info.plist (`SUPublicEDKey`);
+  the app refuses any update not signed with the private half. The private
+  half lives in Kirill's login keychain ("Private key for signing Sparkle
+  updates") and in the `SPARKLE_PRIVATE_KEY` repository secret. **If it is lost,
+  installed copies can never update again**: keep the exported key file in a
+  password manager.
+- **Tools** (after any `swift build`): `.build/artifacts/sparkle/Sparkle/bin/`
+  has `generate_keys` (`-p` prints the public key, `-x file` exports the
+  private one) and `sign_update`.
+- **CI:** `release.yml` runs `scripts/make-appcast.sh` after building the .dmg.
+  It signs the .dmg, checks the key matches the public one in the app, writes
+  `build/appcast.xml` and attaches it to the release. A tag build without the
+  secret fails on purpose.
+- **Versions:** Sparkle compares `CFBundleVersion`, which is the workflow's run
+  number, so every release must come from the GitHub workflow (a local
+  `make-dmg.sh` build is version 1 and is never offered as an update).
+- Builds without `Updates/sparkle-public-key.txt`, `swift run`, demos and
+  self-tests have updates off and no menu item.
+
+**Making a release** (from a Mac with the repo):
+
+```bash
+cd ~/Projects/Gecko && git fetch origin && git tag v0.2.0 origin/main && git push origin v0.2.0
+```
+
+Wait for the Release workflow (~10 min), open the draft on GitHub's Releases
+page, write what's new, and press **Publish release**. Installed apps see it on
+their next daily check, or at once with Check for Updates….
+
 ## App icon
 
 `Icon/AppIcon-1024.png` is the source and `Icon/AppIcon.icns` goes into the app.
